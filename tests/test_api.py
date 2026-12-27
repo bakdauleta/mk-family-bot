@@ -250,6 +250,15 @@ def test_meta_error_is_visible_but_order_survives(client, graph):
     assert client.get("/health").json()["whatsapp"]["last_error"] == ""
 
 
+def test_meta_failed_delivery_is_visible(client, graph):
+    value = {"metadata": {"phone_number_id": NUMBER}, "statuses": [{"id": "wamid.x", "status": "failed", "errors": [{"code": 131026, "title": "Message undeliverable"}]}]}
+    body = json.dumps({"entry": [{"changes": [{"field": "messages", "value": value}]}]}).encode()
+    sign = "sha256=" + hmac.new(SECRET.encode(), body, hashlib.sha256).hexdigest()
+    assert client.post("/webhooks/meta", content=body, headers={"X-Hub-Signature-256": sign}).status_code == 200
+    assert client.get("/health").json()["whatsapp"]["delivery_error"] == "131026: Message undeliverable"
+    assert not graph.sent
+
+
 def test_meta_subscribes_to_messages(graph, monkeypatch):
     calls = []
     monkeypatch.setattr(get_settings(), "meta_waba_id", "2117")

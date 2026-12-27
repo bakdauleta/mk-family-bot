@@ -23,7 +23,7 @@ MAX_BUTTONS, BUTTON_TITLE = 3, 20
 NOT_IN_LIST = 131030  # получатель не добавлен в список тестового номера
 
 # Последняя ошибка отправки: видна в /health, чтобы не искать её в логах
-status = {"received": 0, "sent": 0, "failed": 0, "last_error": "", "subscribed": ""}
+status = {"received": 0, "sent": 0, "failed": 0, "last_error": "", "subscribed": "", "delivery": "", "delivery_error": ""}
 
 
 @dataclass
@@ -105,6 +105,20 @@ def incoming(settings: Settings, payload: dict) -> list[Incoming]:
                 contact = f"whatsapp:+{phone}" if phone.isdigit() else f"whatsapp:id:{user_id or phone}"
                 found.append(Incoming(contact, text, str(m["id"])))
     return found
+
+
+def delivery(payload: dict) -> None:
+    """Отчёты о доставке. Meta может принять ответ, а потом не доставить его: причина приходит только здесь."""
+    for entry in payload.get("entry") or []:
+        for change in entry.get("changes") or []:
+            for st in (change.get("value") or {}).get("statuses") or []:
+                status["delivery"] = str(st.get("status") or "")
+                if st.get("status") == "failed":
+                    err = (st.get("errors") or [{}])[0]
+                    status["delivery_error"] = f"{err.get('code', '?')}: {err.get('title') or err.get('message') or ''}"[:200]
+                    log.warning("Сообщение не доставлено: %s", status["delivery_error"])
+                elif st.get("status") in ("delivered", "read"):
+                    status["delivery_error"] = ""
 
 
 def _recipients(contact: str) -> list[dict]:

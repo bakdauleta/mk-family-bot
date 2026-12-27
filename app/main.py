@@ -108,7 +108,9 @@ async def meta_webhook(request: Request, tasks: BackgroundTasks, x_hub_signature
     if not meta.signature_ok(settings, body, x_hub_signature_256):
         raise HTTPException(403, "Подпись Meta не прошла проверку")
     try:
-        found = meta.incoming(settings, json.loads(body))
+        payload = json.loads(body)
+        found = meta.incoming(settings, payload)
+        meta.delivery(payload)
     except (ValueError, AttributeError, TypeError):
         raise HTTPException(400, "Непонятный формат уведомления") from None
     meta.status["received"] += len(found)
