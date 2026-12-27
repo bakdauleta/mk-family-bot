@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>MK Family AI Bot</title>
+<link href="../app/static/fonts/fonts.css" rel="stylesheet">
+<style>
+  @page { size: A4; margin: 0; }
+  :root { --tile: #0f4c56; --granat: #9b1c3a; --ground: #e7efee; --ink: #17302f; --muted: #52696a; --line: #c3d3d2; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 11pt/1.45 "Golos Text", "Segoe UI", Roboto, sans-serif; color: var(--ink); -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .page { width: 210mm; height: 297mm; padding: 17mm 18mm 15mm; page-break-after: always; position: relative; overflow: hidden; }
+  .page:last-child { page-break-after: auto; }
+  .num { position: absolute; right: 18mm; bottom: 9mm; color: var(--muted); font-size: 9.5pt; }
+  h1 { font-size: 34pt; line-height: 1.08; margin: 0 0 5mm; letter-spacing: -.02em; }
+  h2 { font-size: 21pt; line-height: 1.15; margin: 0 0 4mm; letter-spacing: -.01em; color: var(--tile); }
+  h3 { font-size: 12.5pt; margin: 0 0 1.5mm; }
+  p { margin: 0 0 3mm; }
+  .cover { background: var(--tile); color: #fff; }
+  .cover .num { color: #bfd9da; }
+  .cover p { font-size: 13pt; color: #dbe9e9; }
+  .split { display: grid; gap: 9mm; }
+  .phone { width: 100%; border: 1.2mm solid var(--ink); border-radius: 5mm; display: block; }
+  .cover .phone { border-color: #08323a; }
+  .facts { list-style: none; padding: 0; margin: 9mm 0 0; }
+  .facts li { padding: 3.2mm 0; border-top: .3mm solid rgba(255,255,255,.35); font-size: 12pt; display: grid; grid-template-columns: 24mm 1fr; align-items: baseline; }
+  .facts b { font-size: 18pt; font-variant-numeric: tabular-nums; }
+  .three { display: grid; grid-template-columns: repeat(3, 1fr); gap: 7mm; margin-top: 4mm; }
+  .cap { margin-top: 3mm; font-size: 10.5pt; }
+  table { border-collapse: collapse; width: 100%; font-size: 10.5pt; margin: 2mm 0 5mm; }
+  th { text-align: left; color: var(--tile); font-weight: 600; }
+  th, td { padding: 2.1mm 3mm 2.1mm 0; border-bottom: .25mm solid var(--line); vertical-align: top; }
+  .flow { display: grid; gap: 3mm; margin: 4mm 0 7mm; }
+  .step { display: grid; grid-template-columns: 52mm 1fr; background: var(--ground); }
+  .step b { background: var(--tile); color: #fff; padding: 3mm 4mm; }
+  .step span { padding: 3mm 4mm; }
+  .step.ai b { background: var(--granat); }
+  ul.plain { margin: 0 0 4mm; padding-left: 5mm; }
+  ul.plain li { margin-bottom: 1.6mm; }
+  .key { border-left: 1.4mm solid var(--granat); padding: 1mm 0 1mm 5mm; font-size: 12.5pt; margin: 0 0 6mm; }
+</style>
+</head>
+<body>
+
+<section class="page cover">
+  <div class="split" style="grid-template-columns: 1fr 72mm; margin-top: 12mm">
+    <div>
+      <h1>Один продавец на восемь ресторанов</h1>
+      <p>MK Family AI Bot принимает заказы в WhatsApp и веб-чате: понимает клиента, подбирает блюда под бюджет и передаёт готовый заказ оператору.</p>
+      <ul class="facts">
+        <li><b>763</b> позиции меню из базы, без выдуманных</li>
+        <li><b>8</b> ресторанов в одном диалоге</li>
+        <li><b>2</b> языка: русский и казахский, можно вперемешку</li>
+        <li><b>354</b> автоматических тестов</li>
+      </ul>
+    </div>
+    <img class="phone" src="img/budget.png" alt="Бот подобрал набор на двоих до 7000 тенге">
+  </div>
+  <div class="num">1</div>
+</section>
+
+<section class="page">
+  <h2>Клиент не знает, где что есть. Оператор ищет вручную</h2>
+  <p>У группы один номер WhatsApp на восемь ресторанов. Клиенту трудно выбрать, в часы пик ответы задерживаются, ночью консультации нет. Компания теряет заказы.</p>
+  <p class="key">Бот ведёт клиента от «хочу есть» до подтверждённого заказа и задаёт по одному вопросу за раз.</p>
+  <div class="three">
+    <div><img class="phone" src="img/confirm.png" alt="Итог заказа перед подтверждением"><p class="cap"><b>Полный цикл.</b> Корзина, доставка, время, оплата. Заказ создаётся только после подтверждения.</p></div>
+    <div><img class="phone" src="img/kazakh.png" alt="Диалог на казахском"><p class="cap"><b>Казахский язык.</b> В том числе русскими буквами: «маган еки адамга тамак керек».</p></div>
+    <div><img class="phone" src="img/attack.png" alt="Ответы на атаку и незнакомые блюда"><p class="cap"><b>Честные ответы.</b> Нет скидки по просьбе, нет выдуманного состава и несуществующих блюд.</p></div>
+  </div>
+  <div class="num">2</div>
+</section>
+
+<section class="page">
+  <h2>AI понимает, а считает код</h2>
+  <p>Языковая модель не видит цен и не пишет ответ клиенту. Она переводит сообщение в параметры, остальное делает обычная программа по базе.</p>
+  <div class="flow">
+    <div class="step"><b>WhatsApp, веб-чат</b><span>Проверка подписи Twilio, защита от повторной доставки сообщения</span></div>
+    <div class="step ai"><b>Claude Haiku 5.5</b><span>Текст → намерение, люди, бюджет, блюда, время. Ответ строго по схеме, без поля «цена»</span></div>
+    <div class="step"><b>Диалог</b><span>Помнит контекст, задаёт один следующий вопрос. Состояние хранится в базе и переживает перезапуск</span></div>
+    <div class="step"><b>Ядро</b><span>Поиск по меню, наборы под бюджет, корзины, часы работы, доставка</span></div>
+    <div class="step"><b>Ответ и заказ</b><span>Текст собирается из шаблонов и данных базы, заказ уходит на страницу оператора</span></div>
+  </div>
+  <h3>Что это даёт</h3>
+  <ul class="plain">
+    <li><b>Скидку нельзя выпросить.</b> У модели нет инструмента, который меняет цену.</li>
+    <li><b>Бот работает и без AI.</b> Если API недоступен, сообщения разбирает запасной парсер на правилах.</li>
+    <li><b>Короткие ответы мгновенны.</b> «Да», «5», «самовывоз» понимают правила, без запроса к модели.</li>
+    <li><b>Модель можно заменить.</b> Парсер — отдельный модуль. После запуска на реальных диалогах можно дообучить свою модель.</li>
+  </ul>
+  <h3>Технологии</h3>
+  <p>Python, FastAPI, SQLAlchemy, PostgreSQL, Pydantic, Twilio WhatsApp Sandbox, Claude API, Docker, Pytest.</p>
+  <div class="num">3</div>
+</section>
+
+<section class="page">
+  <h2>Два бонуса: компания и несколько ресторанов</h2>
+  <div class="split" style="grid-template-columns: 1fr 1fr; margin-top: 4mm">
+    <div>
+      <img class="phone" src="img/company.png" alt="Заказ на 12 человек" style="width: 78mm">
+      <p class="cap"><b>Заказ на компанию.</b> Бот считает бюджет на человека, подбирает разные блюда и проверяет, что порций хватает всем.</p>
+      <p class="cap">Простое решение здесь ошибается: три «Комбо на компанию» из AFSONA стоят <span style="white-space:nowrap">41&nbsp;970&nbsp;₸</span> и не входят в <span style="white-space:nowrap">40&nbsp;000&nbsp;₸</span>. Алгоритм перебирает сочетания и находит набор за <span style="white-space:nowrap">37&nbsp;130&nbsp;₸</span>.</p>
+    </div>
+    <div>
+      <img class="phone" src="img/multi.png" alt="Заказ из двух ресторанов" style="width: 78mm">
+      <p class="cap"><b>Заказ из нескольких ресторанов.</b> У каждого своя корзина, часы работы и доставка. Оператор получает связанные заказы с общим номером.</p>
+      <p class="cap">«Афсон» в группе две, а тортов в NAN нет. Бот уточняет ресторан и предлагает чизкейк вместо того, чтобы угадывать.</p>
+    </div>
+  </div>
+  <div class="num">4</div>
+</section>
+
+<section class="page">
+  <h2>Что мы нашли в базе</h2>
+  <p>Перед разработкой мы сверили задание с данными. На этих местах легко ошибиться.</p>
+  <table>
+    <tr><th style="width:43%">В базе</th><th>Как поступает бот</th></tr>
+    <tr><td>Состав указан у 25 позиций из 763, острота отмечена у 8</td><td>Говорит «не указано» и не додумывает. По просьбе «без острого» убирает и вероятно острые блюда</td></tr>
+    <tr><td>Доставка работает 10:00–24:00, а рестораны открыты с 07:00 до 02:00</td><td>Считает пересечение часов. Вне его предлагает самовывоз</td></tr>
+    <tr><td>AFSONA и Afsona Family: похожие названия, разные цены</td><td>Уточняет ресторан</td></tr>
+    <tr><td>У Traveler's Coffee два адреса с разными часами</td><td>При самовывозе спрашивает, откуда забирать</td></tr>
+    <tr><td>Чай есть только в Traveler's Coffee, хотя в примере допродажи «плов → чай»</td><td>К плову предлагает компот или айран из того же ресторана</td></tr>
+    <tr><td>Во Friday 11 позиций, напитков нет</td><td>Допродаёт только то, что там есть</td></tr>
+    <tr><td>Белок определён автоматически и местами неверно</td><td>17 позиций дополнены по названию, 9 неподтверждённых не используются</td></tr>
+  </table>
+  <h2 style="margin-top: 7mm">Как мы проверяли</h2>
+  <p>Тесты читают Excel отдельно от бота и сверяют с ним каждый ответ: название блюда, цену, сумму.</p>
+  <table>
+    <tr><th style="width:72%">Проверка</th><th>Объём</th></tr>
+    <tr><td>Сценарии диалогов, включая 20 обязательных из задания</td><td>77</td></tr>
+    <tr><td>Размеченные фразы: русский, казахский, смесь, опечатки, атаки</td><td>146</td></tr>
+    <tr><td>Случайные диалоги: заказ не создаётся без подтверждения и в нерабочее время</td><td>12 по 120 сообщений</td></tr>
+    <tr><td>Случайные запросы на подбор: бюджет, порции, ограничения</td><td>250</td></tr>
+    <tr><td>Базы данных, на которых проходят все тесты</td><td>SQLite и PostgreSQL</td></tr>
+  </table>
+  <div class="num">5</div>
+</section>
+
+<section class="page">
+  <h2>Оператор видит заказ сразу</h2>
+  <p>Состав, сумма, время, адрес и комментарий клиента на одной карточке. Когда оператор принимает заказ, клиент получает сообщение. Если клиент просит человека, оператор открывает переписку и отвечает.</p>
+  <img src="img/operator.png" alt="Страница оператора" style="width: 100%; border: .4mm solid var(--line); margin: 2mm 0 7mm">
+  <div class="split" style="grid-template-columns: 1fr 1fr">
+    <div>
+      <h3>Границы прототипа</h3>
+      <ul class="plain">
+        <li>Деньги не списываются, способ оплаты только записывается.</li>
+        <li>Точную стоимость курьера подтверждает оператор: в базе указано «от <span style="white-space:nowrap">600&nbsp;₸</span>».</li>
+        <li>Голосовые сообщения и фото пока не разбираются.</li>
+        <li>В песочнице Twilio клиент сначала отправляет код подключения.</li>
+      </ul>
+    </div>
+    <div>
+      <h3>Что дальше</h3>
+      <ul class="plain">
+        <li>Собственный номер WhatsApp вместо песочницы.</li>
+        <li>Составы и острота от кухни: бот сразу начнёт отвечать точнее.</li>
+        <li>Передача заказа в кассовую систему ресторанов.</li>
+        <li>Дообучение своей модели на реальных диалогах MK Family.</li>
+      </ul>
+    </div>
+  </div>
+  <div class="num">6</div>
+</section>
+</body>
+</html>

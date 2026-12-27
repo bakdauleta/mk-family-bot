@@ -1,0 +1,52 @@
+"""Настройки приложения. Все секреты приходят только из переменных окружения."""
+from __future__ import annotations
+
+from functools import lru_cache
+from pathlib import Path
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=ROOT / ".env", env_file_encoding="utf-8", extra="ignore")
+
+    database_url: str = f"sqlite:///{ROOT / 'mk_family.db'}"
+    menu_xlsx: str = str(ROOT / "data" / "MK_Family_menu_database.xlsx")
+
+    # AI-парсер. Без ключа бот работает на запасном парсере правил.
+    anthropic_api_key: str = ""
+    anthropic_model: str = "claude-haiku-5-5"
+    llm_timeout_sec: float = 8.0
+
+    # WhatsApp через Twilio
+    twilio_auth_token: str = ""
+    twilio_account_sid: str = ""
+    twilio_whatsapp_from: str = ""
+    twilio_sandbox_code: str = ""
+    public_base_url: str = ""
+    twilio_validate_signature: bool = True
+
+    # Страница оператора
+    operator_token: str = ""
+
+    # Актобе живёт по UTC+5 без перехода на летнее время
+    utc_offset_hours: int = 5
+
+    # Защита от спама: сообщений в минуту на один диалог
+    rate_limit_per_minute: int = 30
+
+    @property
+    def sqlalchemy_url(self) -> str:
+        url = self.database_url or f"sqlite:///{ROOT / 'mk_family.db'}"
+        if url.startswith("postgres://"):
+            url = "postgresql://" + url[len("postgres://"):]
+        if url.startswith("postgresql://"):
+            url = "postgresql+psycopg://" + url[len("postgresql://"):]
+        return url
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()

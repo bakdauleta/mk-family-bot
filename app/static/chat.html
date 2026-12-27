@@ -1,0 +1,222 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<title>MK Family: заказ еды в чате</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230f4c56'/%3E%3Cpath d='M7 22V10l6 7 6-7v12M24 10v12' stroke='%23fff' stroke-width='3' fill='none'/%3E%3C/svg%3E">
+<link href="/static/fonts/fonts.css" rel="stylesheet">
+<style>
+  :root {
+    --tile: #0f4c56;      /* бирюза плитки: шапка */
+    --tile-soft: #d5e6e6;
+    --ground: #e7efee;
+    --paper: #ffffff;
+    --ink: #17302f;
+    --muted: #52696a;
+    --granat: #9b1c3a;    /* гранат: действия клиента */
+    --line: #c3d3d2;
+    font-family: "Golos Text", system-ui, "Segoe UI", Roboto, sans-serif;
+    color: var(--ink);
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body { background: var(--ground); font-size: 16px; line-height: 1.45; }
+  button, input { font: inherit; color: inherit; }
+  :focus-visible { outline: 3px solid #e2a21b; outline-offset: 2px; }
+
+  .app { height: 100dvh; display: grid; grid-template-rows: auto minmax(0, 1fr); grid-template-columns: minmax(0, 1fr); }
+  header { background: var(--tile); color: #fff; padding: 14px 20px; display: flex; align-items: center; gap: 16px; }
+  header h1 { font-size: 20px; font-weight: 700; margin: 0; letter-spacing: -.01em; }
+  header p { margin: 0; color: #bfd9da; font-size: 14px; }
+  header .grow { flex: 1; min-width: 0; }
+  header a, header button { color: #fff; background: none; border: 1px solid rgba(255,255,255,.45); border-radius: 6px; padding: 7px 12px; font-size: 14px; text-decoration: none; cursor: pointer; white-space: nowrap; }
+  header a:hover, header button:hover { background: rgba(255,255,255,.14); }
+
+  .work { min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 28px; width: 100%; max-width: 1140px; margin: 0 auto; padding: 0 20px; }
+  .talk { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+  .log { flex: 1; min-height: 0; overflow-y: auto; padding: 22px 4px 12px 0; display: flex; flex-direction: column; gap: 10px; }
+  .msg { max-width: 82%; padding: 11px 15px; white-space: pre-wrap; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+  .bot { align-self: flex-start; background: var(--paper); border-radius: 4px 14px 14px 14px; }
+  .client { align-self: flex-end; background: var(--granat); color: #fff; border-radius: 14px 14px 4px 14px; }
+  .operator { align-self: flex-start; background: var(--tile-soft); border-radius: 4px 14px 14px 14px; }
+  .operator::before { content: "Оператор"; display: block; font-weight: 600; font-size: 14px; color: var(--tile); }
+  .typing { color: var(--muted); }
+  .start { margin: auto 0; padding: 8px 0 20px; }
+  .start h2 { font-size: clamp(24px, 4vw, 34px); line-height: 1.15; letter-spacing: -.02em; margin: 0 0 10px; max-width: 17em; text-wrap: balance; }
+  .start p { margin: 0 0 18px; color: var(--muted); max-width: 34em; }
+  .tries { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
+  .tries button { background: var(--paper); border: 0; border-left: 4px solid var(--granat); padding: 10px 16px; text-align: left; cursor: pointer; border-radius: 0 6px 6px 0; }
+  .tries button:hover { background: #f7fafa; }
+
+  .foot { padding: 6px 0 max(16px, env(safe-area-inset-bottom)); }
+  .quick { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
+  .quick button { border: 1.5px solid var(--tile); color: var(--tile); background: transparent; border-radius: 18px; padding: 6px 15px; cursor: pointer; font-weight: 500; }
+  .quick button:hover { background: var(--tile); color: #fff; }
+  form { display: flex; gap: 8px; background: var(--paper); border: 1.5px solid var(--line); border-radius: 10px; padding: 6px; }
+  form:focus-within { border-color: var(--tile); box-shadow: 0 0 0 2px var(--tile); }
+  form input { flex: 1; min-width: 0; border: 0; background: none; padding: 9px 10px; }
+  form input:focus-visible { outline: none; }
+  form button { background: var(--granat); color: #fff; border: 0; border-radius: 6px; padding: 9px 18px; font-weight: 600; cursor: pointer; }
+  form button:disabled { opacity: .5; cursor: default; }
+
+  /* чек: единственный «предмет» на странице */
+  .bill { align-self: start; margin-top: 22px; max-height: calc(100dvh - 120px); overflow-y: auto; background: var(--paper); padding: 20px 20px 26px;
+    clip-path: polygon(0 0, 100% 0, 100% calc(100% - 9px), 95% 100%, 90% calc(100% - 9px), 85% 100%, 80% calc(100% - 9px), 75% 100%, 70% calc(100% - 9px), 65% 100%, 60% calc(100% - 9px), 55% 100%, 50% calc(100% - 9px), 45% 100%, 40% calc(100% - 9px), 35% 100%, 30% calc(100% - 9px), 25% 100%, 20% calc(100% - 9px), 15% 100%, 10% calc(100% - 9px), 5% 100%, 0 calc(100% - 9px)); }
+  .bill h2 { margin: 0 0 4px; font-size: 18px; }
+  .bill .empty { margin: 0; color: var(--muted); }
+  .bill section { padding: 12px 0; border-bottom: 1.5px dashed var(--line); }
+  .bill h3 { margin: 0 0 6px; font-size: 16px; font-weight: 600; color: var(--tile); }
+  .bill ul { list-style: none; margin: 0; padding: 0; }
+  .bill li { display: grid; grid-template-columns: 2.4em 1fr auto; gap: 6px; padding: 3px 0; font-size: 15px; font-variant-numeric: tabular-nums; }
+  .bill li span:first-child { color: var(--muted); }
+  .bill .sum { display: flex; justify-content: space-between; font-variant-numeric: tabular-nums; padding-top: 12px; font-size: 19px; font-weight: 700; }
+  .bill .note { margin: 6px 0 0; color: var(--muted); font-size: 14px; }
+  .bill .done { color: var(--tile); font-weight: 600; margin: 0 0 6px; }
+  .toggle { display: none; }
+
+  @media (max-width: 860px) {
+    header { padding: 10px 14px; gap: 10px; }
+    header p { display: none; }
+    .work { display: flex; flex-direction: column; gap: 0; padding: 0 14px; }
+    .talk { flex: 1; }
+    .tries button { overflow-wrap: anywhere; }
+    .bill { order: -1; flex: none; align-self: stretch; margin: 0 -14px; padding: 10px 14px 12px; clip-path: none; max-height: 46dvh; border-bottom: 1.5px solid var(--line); }
+    .bill.off .body, .bill.none { display: none; }
+    .bill h2 { display: none; }
+    .toggle { display: flex; width: 100%; justify-content: space-between; background: none; border: 0; padding: 2px 0; font-weight: 600; cursor: pointer; font-variant-numeric: tabular-nums; }
+    .msg { max-width: 92%; }
+    .log { padding-top: 14px; }
+  }
+  @media (prefers-reduced-motion: no-preference) { .typing i { animation: blink 1.2s infinite; } .typing i:nth-child(2) { animation-delay: .2s; } .typing i:nth-child(3) { animation-delay: .4s; } }
+  .typing i { font-style: normal; }
+  @keyframes blink { 0%, 100% { opacity: .25; } 40% { opacity: 1; } }
+</style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <div class="grow"><h1>MK Family</h1><p>Восемь ресторанов Актобе в одном чате</p></div>
+    <a id="wa" hidden target="_blank" rel="noopener">WhatsApp</a>
+    <button id="reset" type="button">Новый диалог</button>
+  </header>
+  <main class="work">
+    <div class="talk">
+      <div class="log" id="log" role="log" aria-live="polite" aria-label="Переписка с ботом"></div>
+      <div class="foot">
+        <div class="quick" id="quick"></div>
+        <form id="form" autocomplete="off">
+          <input id="text" maxlength="1000" placeholder="Напишите, чего хочется" aria-label="Сообщение" enterkeyhint="send">
+          <button id="send">Отправить</button>
+        </form>
+      </div>
+    </div>
+    <aside class="bill none off" id="bill" aria-label="Ваш заказ">
+      <button class="toggle" id="toggle" type="button" aria-expanded="false"><span>Ваш заказ</span><span id="mini"></span></button>
+      <h2>Ваш заказ</h2>
+      <div class="body" id="billBody"></div>
+    </aside>
+  </main>
+</div>
+<script>
+const $ = id => document.getElementById(id);
+const log = $("log"), quick = $("quick"), input = $("text"), send = $("send"), bill = $("bill");
+const TRIES = ["Хочу азиатское на двоих до 7000", "Нас 12 человек, офисный обед, бюджет 40000 ₸", "Хочу плов из Afsona и торт из NAN", "Маған екі адамға тамақ керек"];
+const money = n => n.toLocaleString("ru-RU").replace(/\s/g, "\u00a0") + "\u00a0₸";
+let last = 0, busy = false, memory = null, orderCode = "";
+const down = () => { log.scrollTop = log.scrollHeight; };
+
+function store(key, value) {
+  try { if (value === undefined) return localStorage.getItem(key); localStorage.setItem(key, value); } catch (e) { return memory; }
+}
+function newSession() {
+  const bytes = crypto.getRandomValues(new Uint8Array(18));
+  memory = Array.from(bytes, b => b.toString(16).padStart(2, "0")).join("");
+  store("mk_session", memory);
+  return memory;
+}
+let session = store("mk_session") || newSession();
+
+// Текст вставляем только через textContent: разметка из сообщений не исполняется. *Жирный* как в WhatsApp.
+function fill(el, text) {
+  text.split(/(\*[^*\n]+\*)/).forEach(part => {
+    if (/^\*[^*\n]+\*$/.test(part)) { const b = document.createElement("b"); b.textContent = part.slice(1, -1); el.append(b); }
+    else if (part) el.append(part);
+  });
+}
+function add(role, text) {
+  $("start")?.remove();
+  const el = document.createElement("div");
+  el.className = "msg " + role;
+  fill(el, text);
+  log.append(el);
+  log.scrollTop = log.scrollHeight;
+  return el;
+}
+function showStart() {
+  log.innerHTML = '<div class="start" id="start"><h2>Скажите, чего хочется. Блюда, цены и ресторан найду я</h2><p>Пишите как в обычном чате, по-русски или по-казахски: блюдо, кухню, сколько вас и какой бюджет.</p><div class="tries"></div></div>';
+  TRIES.forEach(t => { const b = document.createElement("button"); b.type = "button"; b.textContent = t; b.onclick = () => say(t); log.querySelector(".tries").append(b); });
+}
+function setQuick(items) {
+  quick.replaceChildren(...(items || []).map(t => { const b = document.createElement("button"); b.type = "button"; b.textContent = t; b.onclick = () => say(t); return b; }));
+}
+function setCart(cart, code) {
+  if (code) orderCode = code; else if (cart.length) orderCode = "";
+  code = orderCode;
+  const body = $("billBody"); body.replaceChildren();
+  const total = cart.reduce((s, c) => s + c.total, 0);
+  bill.classList.toggle("none", !cart.length && !code);
+  $("mini").textContent = cart.length ? money(total) : "";
+  if (code) { const p = document.createElement("p"); p.className = "done"; p.textContent = `Заказ ${code} передан оператору`; body.append(p); }
+  if (!cart.length) {
+    if (!code) { const p = document.createElement("p"); p.className = "empty"; p.textContent = "Пока пусто. Блюда появятся здесь, как только выберете."; body.append(p); }
+    return;
+  }
+  cart.forEach(c => {
+    const s = document.createElement("section"), h = document.createElement("h3"), ul = document.createElement("ul");
+    h.textContent = c.restaurant;
+    c.items.forEach(i => { const li = document.createElement("li"); [i.qty + " ×", i.name, money(i.sum)].forEach(t => { const x = document.createElement("span"); x.textContent = t; li.append(x); }); ul.append(li); });
+    s.append(h, ul); body.append(s);
+  });
+  const sum = document.createElement("div"); sum.className = "sum";
+  sum.innerHTML = "<span>Сумма</span>"; const v = document.createElement("span"); v.textContent = money(total); sum.append(v);
+  const note = document.createElement("p"); note.className = "note"; note.textContent = "Доставка считается отдельно для каждого ресторана.";
+  body.append(sum, note);
+}
+async function say(text) {
+  text = text.trim();
+  if (!text || busy) return;
+  busy = send.disabled = true;
+  input.value = ""; setQuick([]);
+  add("client", text);
+  const wait = document.createElement("div");
+  wait.className = "msg bot typing"; wait.innerHTML = "Печатает<i>.</i><i>.</i><i>.</i>"; log.append(wait); log.scrollTop = log.scrollHeight;
+  try {
+    const r = await fetch("/api/chat", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ session_id: session, text }) });
+    if (!r.ok) throw new Error(r.status);
+    const d = await r.json();
+    wait.remove(); add("bot", d.reply); setQuick(d.quick); setCart(d.cart, d.order_code); down(); last = Math.max(last, d.message_id || 0);
+  } catch (e) {
+    wait.remove(); add("bot", "Сообщение не отправилось: нет связи с сервером. Проверьте интернет и отправьте ещё раз."); input.value = text;
+  }
+  busy = send.disabled = false; input.focus({ preventScroll: true });
+}
+async function load(first) {
+  try {
+    const r = await fetch(`/api/chat/${session}/messages?after=${last}`);
+    if (!r.ok) return;
+    const d = await r.json();
+    if (first) { if (d.messages.length) log.replaceChildren(); setCart(d.cart); setQuick(d.quick); }
+    d.messages.forEach(m => { if (m.id > last) { if (first || !busy) add(m.role, m.text); last = m.id; } });
+    if (first) down();
+  } catch (e) { /* следующая попытка через 5 секунд */ }
+}
+$("form").onsubmit = e => { e.preventDefault(); say(input.value); };
+$("reset").onclick = () => { session = newSession(); last = 0; orderCode = ""; setQuick([]); setCart([]); showStart(); input.focus(); };
+$("toggle").onclick = () => { const off = bill.classList.toggle("off"); $("toggle").setAttribute("aria-expanded", String(!off)); };
+fetch("/api/config").then(r => r.json()).then(c => { if (c.whatsapp_url) { $("wa").href = c.whatsapp_url; $("wa").hidden = false; } }).catch(() => {});
+showStart(); setCart([]); load(true);
+setInterval(() => { if (!busy && last && !document.hidden) load(false); }, 5000);
+</script>
+</body>
+</html>

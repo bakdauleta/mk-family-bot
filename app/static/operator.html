@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>MK Family: заказы</title>
+<link href="/static/fonts/fonts.css" rel="stylesheet">
+<style>
+  :root { --tile: #0f4c56; --ground: #e7efee; --paper: #fff; --ink: #17302f; --muted: #52696a; --granat: #9b1c3a; --line: #c3d3d2;
+    font-family: "Golos Text", system-ui, "Segoe UI", Roboto, sans-serif; color: var(--ink); }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--ground); line-height: 1.45; }
+  button, input, textarea { font: inherit; color: inherit; }
+  button { cursor: pointer; }
+  :focus-visible { outline: 3px solid #e2a21b; outline-offset: 2px; }
+  header { background: var(--tile); color: #fff; padding: 14px 24px; display: flex; gap: 20px; align-items: baseline; flex-wrap: wrap; }
+  header h1 { margin: 0; font-size: 20px; }
+  header p { margin: 0; color: #bfd9da; }
+  main { max-width: 1180px; margin: 0 auto; padding: 22px 24px 60px; }
+  h2 { font-size: 18px; margin: 26px 0 10px; }
+  .login { max-width: 380px; margin: 12vh auto; background: var(--paper); padding: 26px; border-radius: 8px; }
+  .login label { display: block; margin-bottom: 6px; font-weight: 600; }
+  .login input { width: 100%; padding: 10px; border: 1.5px solid var(--line); border-radius: 6px; margin-bottom: 12px; }
+  .err { color: var(--granat); min-height: 1.4em; margin: 8px 0 0; }
+  .main { background: var(--granat); color: #fff; border: 0; border-radius: 6px; padding: 9px 16px; font-weight: 600; }
+  .plain { background: none; border: 1.5px solid var(--tile); color: var(--tile); border-radius: 6px; padding: 7px 14px; font-weight: 500; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 16px; align-items: start; }
+  .order { background: var(--paper); border-top: 5px solid var(--line); padding: 14px 18px 16px; }
+  .order.new { border-top-color: var(--granat); }
+  .order.accepted { border-top-color: var(--tile); }
+  .order h3 { margin: 0; font-size: 17px; display: flex; justify-content: space-between; gap: 10px; }
+  .order .st { font-weight: 500; font-size: 14px; color: var(--muted); }
+  .order ul { list-style: none; padding: 10px 0; margin: 10px 0; border: solid var(--line); border-width: 1px 0; font-variant-numeric: tabular-nums; }
+  .order li { display: flex; justify-content: space-between; gap: 12px; padding: 2px 0; }
+  .order dl { margin: 0 0 12px; display: grid; grid-template-columns: auto 1fr; gap: 3px 12px; }
+  .order dt { color: var(--muted); } .order dd { margin: 0; overflow-wrap: anywhere; }
+  .acts { display: flex; flex-wrap: wrap; gap: 8px; }
+  .help { background: var(--paper); padding: 12px 18px; margin-bottom: 8px; display: flex; gap: 14px; align-items: center; flex-wrap: wrap; border-left: 5px solid #e2a21b; }
+  .help span { flex: 1; min-width: 200px; overflow-wrap: anywhere; }
+  dialog { border: 0; border-radius: 8px; width: min(680px, 94vw); max-height: 88vh; padding: 0; color: var(--ink); }
+  dialog::backdrop { background: rgba(15, 40, 45, .55); }
+  .dlg { padding: 18px 20px; display: flex; flex-direction: column; gap: 12px; }
+  .chat { max-height: 52vh; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; background: var(--ground); padding: 12px; }
+  .chat div { white-space: pre-wrap; padding: 8px 12px; max-width: 85%; background: var(--paper); border-radius: 8px; font-size: 15px; overflow-wrap: anywhere; }
+  .chat .client { align-self: flex-end; background: var(--granat); color: #fff; }
+  .chat .operator { background: #d5e6e6; }
+  textarea { width: 100%; min-height: 70px; padding: 10px; border: 1.5px solid var(--line); border-radius: 6px; }
+  .empty { color: var(--muted); }
+</style>
+</head>
+<body>
+<header><h1>Заказы MK Family</h1><p id="count"></p></header>
+<main id="app"></main>
+<dialog id="dlg" aria-label="Переписка"><div class="dlg">
+  <div class="chat" id="chat"></div>
+  <textarea id="answer" aria-label="Ответ клиенту" placeholder="Ответ клиенту"></textarea>
+  <div class="acts"><button class="main" id="reply">Ответить</button><button class="plain" id="solve">Вопрос решён</button><button class="plain" id="close">Закрыть</button></div>
+  <p class="err" id="dlgErr"></p>
+</div></dialog>
+<script>
+const $ = id => document.getElementById(id), app = $("app");
+const money = n => n.toLocaleString("ru-RU").replace(/\s/g, "\u00a0") + "\u00a0₸";
+const ST = { new: "Новый", accepted: "Готовится", done: "Выполнен", cancelled: "Отменён" }, PAY = { cash: "Наличные", card: "Карта", kaspi: "Kaspi" };
+let token = "", current = 0, snapshot = "";
+try { token = sessionStorage.getItem("mk_operator") || ""; } catch (e) {}
+const el = (tag, cls, text) => { const x = document.createElement(tag); if (cls) x.className = cls; if (text !== undefined) x.textContent = text; return x; };
+async function api(path, opt = {}) {
+  const r = await fetch(path, { ...opt, headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" } });
+  if (!r.ok) { const e = new Error((await r.json().catch(() => ({}))).detail || "Ошибка " + r.status); e.code = r.status; throw e; }
+  return r.json();
+}
+function login(msg = "") {
+  app.innerHTML = '<form class="login"><label for="pw">Пароль оператора</label><input id="pw" type="password" autocomplete="current-password" required><button class="main">Войти</button><p class="err"></p></form>';
+  app.querySelector(".err").textContent = msg;
+  app.querySelector("form").onsubmit = e => { e.preventDefault(); token = $("pw").value; try { sessionStorage.setItem("mk_operator", token); } catch (x) {} refresh(); };
+}
+function when(iso) { const m = iso.match(/^\d{4}-(\d\d)-(\d\d)T(\d\d:\d\d)/); return `${m[2]}.${m[1]} в ${m[3]}`; }
+function card(o) {
+  const c = el("article", "order " + o.status), h = el("h3");
+  h.append(el("span", "", `${o.code}, ${o.restaurant}`), el("span", "st", ST[o.status]));
+  const ul = el("ul"); o.items.forEach(i => { const li = el("li"); li.append(el("span", "", `${i.qty} × ${i.name}`), el("span", "", money(i.sum))); ul.append(li); });
+  const dl = el("dl"), row = (k, v) => v && dl.append(el("dt", "", k), el("dd", "", v));
+  row("Сумма", money(o.items_total) + (o.fulfilment === "delivery" ? (o.delivery_free ? ", доставка бесплатно" : `, курьер от ${money(o.courier_from)}`) : ""));
+  row("К времени", when(o.desired_at));
+  row(o.fulfilment === "delivery" ? "Доставка" : "Самовывоз", o.fulfilment === "delivery" ? `${o.zone === "suburb" ? "За городом" : "Город"}: ${o.address}` : o.branch);
+  row("Оплата", PAY[o.payment]); row("Гостей", o.people && String(o.people)); row("Комментарий", o.comment);
+  row("Клиент", o.channel === "whatsapp" ? o.contact.replace("whatsapp:", "") : "веб-чат");
+  const acts = el("div", "acts"), btn = (cls, t, st) => { const b = el("button", cls, t); b.onclick = async () => { b.disabled = true; try { await api("/api/orders/" + o.id, { method: "PATCH", body: JSON.stringify({ status: st }) }); } catch (e) { alert(e.message); } refresh(true); }; acts.append(b); };
+  if (o.status === "new") { btn("main", "Принять", "accepted"); btn("plain", "Отменить", "cancelled"); }
+  if (o.status === "accepted") { btn("main", "Выполнен", "done"); btn("plain", "Отменить", "cancelled"); }
+  const t = el("button", "plain", "Переписка"); t.onclick = () => talk(o.conversation_id); acts.append(t);
+  c.append(h, ul, dl, acts); return c;
+}
+async function refresh(force) {
+  if (!token) return login();
+  try {
+    const [orders, help] = await Promise.all([api("/api/orders"), api("/api/help")]);
+    const snap = JSON.stringify([orders, help]); if (snap === snapshot && !force) return; snapshot = snap;
+    const live = orders.filter(o => o.status === "new" || o.status === "accepted"), old = orders.filter(o => o.status === "done" || o.status === "cancelled");
+    $("count").textContent = `Новых: ${orders.filter(o => o.status === "new").length}, готовится: ${orders.filter(o => o.status === "accepted").length}`;
+    app.replaceChildren();
+    if (help.length) { app.append(el("h2", "", "Клиенты ждут оператора")); help.forEach(c => { const r = el("div", "help"); r.append(el("span", "", c.channel === "whatsapp" ? c.contact.replace("whatsapp:", "") : "Веб-чат, диалог " + c.id)); const b = el("button", "main", "Открыть переписку"); b.onclick = () => talk(c.id); r.append(b); app.append(r); }); }
+    app.append(el("h2", "", "В работе"));
+    if (live.length) { const g = el("div", "grid"); live.forEach(o => g.append(card(o))); app.append(g); } else app.append(el("p", "empty", "Новых заказов нет. Страница обновляется сама каждые 5 секунд."));
+    if (old.length) { app.append(el("h2", "", "Завершённые")); const g = el("div", "grid"); old.slice(0, 30).forEach(o => g.append(card(o))); app.append(g); }
+  } catch (e) { if (e.code === 401) { token = ""; login("Пароль не подошёл."); } else if (e.code === 503) login(e.message); }
+}
+async function talk(id) { current = id; $("dlgErr").textContent = ""; $("answer").value = ""; await paint(); if (!$("dlg").open) $("dlg").showModal(); }
+async function paint() { const rows = await api("/api/conversations/" + current); $("chat").replaceChildren(...rows.map(m => el("div", m.role, m.text.replace(/\*([^*\n]+)\*/g, "$1")))); $("chat").scrollTop = 1e6; }
+async function answer(close) {
+  const text = $("answer").value.trim(); if (!text && !close) return;
+  try { const r = await api(`/api/conversations/${current}/reply`, { method: "POST", body: JSON.stringify({ text, close }) }); $("answer").value = ""; $("dlgErr").textContent = text && !r.delivered ? "Ответ сохранён, но в WhatsApp не ушёл: проверьте настройки Twilio." : ""; await paint(); if (close) $("dlg").close(); refresh(true); }
+  catch (e) { $("dlgErr").textContent = e.message; }
+}
+$("reply").onclick = () => answer(false); $("solve").onclick = () => answer(true); $("close").onclick = () => $("dlg").close();
+refresh(); setInterval(() => { if (token && !document.hidden) refresh(); }, 5000);
+</script>
+</body>
+</html>
