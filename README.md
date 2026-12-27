@@ -19,7 +19,7 @@
 Нужен Python 3.12 или новее.
 
 ```bash
-git clone <адрес репозитория> && cd mk-family-bot
+git clone https://github.com/bakdauleta/mk-family-bot.git && cd mk-family-bot
 python -m venv .venv
 source .venv/bin/activate        # Windows: .venv\Scripts\activate
 pip install -r requirements-dev.txt
