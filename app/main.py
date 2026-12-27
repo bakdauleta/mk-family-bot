@@ -230,6 +230,11 @@ def index() -> FileResponse:
     return FileResponse(STATIC / "chat.html")
 
 
+@app.get("/privacy", include_in_schema=False)
+def privacy_page() -> FileResponse:
+    return FileResponse(STATIC / "privacy.html")
+
+
 @app.get("/operator", include_in_schema=False)
 def operator_page() -> FileResponse:
     return FileResponse(STATIC / "operator.html")

@@ -48,6 +48,7 @@ def test_health(client):
 
 def test_pages(client):
     assert "MK Family" in client.get("/").text and "Заказы MK Family" in client.get("/operator").text
+    assert "Политика конфиденциальности" in client.get("/privacy").text
 
 
 def test_order_reaches_operator_and_status_reaches_client(client):
