@@ -2,19 +2,20 @@
 from __future__ import annotations
 
 import hmac
+import json
 import logging
 import re
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response
+from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 
 from . import operator as ops
-from .channels import whatsapp
+from .channels import meta, whatsapp
 from .config import get_settings
 from .db import session_scope
 from .dialog.quick import quick_replies
@@ -80,7 +81,41 @@ def chat_messages(session_id: str, after: int = 0, svc: BotService = Depends(bot
                 "quick": quick_replies(conv.lang, state)}
 
 
-# ---------- WhatsApp ----------
+# ---------- WhatsApp: Meta Cloud API ----------
+@app.get("/webhooks/meta")
+def meta_verify(mode: str = Query("", alias="hub.mode"), token: str = Query("", alias="hub.verify_token"),
+                challenge: str = Query("", alias="hub.challenge", max_length=200)) -> Response:
+    if not meta.verify_ok(get_settings(), mode, token):
+        raise HTTPException(403, "Проверочное слово не совпало с META_VERIFY_TOKEN")
+    return Response(challenge, media_type="text/plain")
+
+
+def _answer_meta(svc: BotService, m: meta.Incoming) -> None:
+    try:
+        r = svc.handle("whatsapp", m.contact, m.text, m.message_id)
+        text, quick = r.text, r.quick
+    except Exception:
+        log.exception("Ошибка обработки сообщения WhatsApp")
+        text, quick = tr("ru", "error"), []
+    meta.send(get_settings(), m.contact, text, quick)
+
+
+@app.post("/webhooks/meta")
+async def meta_webhook(request: Request, tasks: BackgroundTasks, x_hub_signature_256: str = Header(default="")) -> dict:
+    """Отвечаем сразу, а сообщение разбираем после ответа: иначе Meta решит, что мы не приняли, и пришлёт его ещё раз."""
+    settings, body = get_settings(), await request.body()
+    if not meta.signature_ok(settings, body, x_hub_signature_256):
+        raise HTTPException(403, "Подпись Meta не прошла проверку")
+    try:
+        found = meta.incoming(settings, json.loads(body))
+    except (ValueError, AttributeError, TypeError):
+        raise HTTPException(400, "Непонятный формат уведомления") from None
+    for m in found:
+        tasks.add_task(_answer_meta, bot(request), m)
+    return {"ok": True}
+
+
+# ---------- WhatsApp: Twilio ----------
 @app.post("/webhooks/whatsapp")
 async def whatsapp_webhook(request: Request, x_twilio_signature: str = Header(default="")) -> Response:
     settings = get_settings()
@@ -177,11 +212,12 @@ def conversation_reply(conversation_id: int, body: ReplyIn) -> dict:
 def health(svc: BotService = Depends(bot)) -> JSONResponse:
     with session_scope() as s:
         items = s.scalar(select(func.count()).select_from(MenuItem)) or 0
-    st = svc.parser.status
+    st, settings = svc.parser.status, get_settings()
+    provider = "meta" if meta.ready(settings) else "twilio" if settings.twilio_auth_token else "off"
     ok = items == len(svc.catalog.items) and items > 0
     return JSONResponse({"ok": ok, "menu_items": items, "restaurants": len(svc.catalog.restaurants),
                          "parser": {"mode": st.mode, "calls": st.calls, "failures": st.failures, "last_error": st.last_error.split(":")[0], "last_ms": st.last_ms},
-                         "whatsapp": bool(get_settings().twilio_auth_token)}, status_code=200 if ok else 503)
+                         "whatsapp": {"provider": provider, **(meta.status if provider == "meta" else {})}}, status_code=200 if ok else 503)
 
 
 @app.get("/api/config")

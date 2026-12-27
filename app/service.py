@@ -76,7 +76,7 @@ class BotService:
         text = (text or "").replace("\x00", "").strip()
         with session_scope() as s:
             if sid and s.scalar(select(Message.id).where(Message.external_sid == sid)):
-                return Reply("", 0, [], "", duplicate=True)  # Twilio повторил доставку того же сообщения
+                return Reply("", 0, [], "", duplicate=True)  # WhatsApp повторил доставку того же сообщения
             conv = s.scalar(select(Conversation).where(Conversation.channel == channel, Conversation.external_id == external_id))
             if conv is None:
                 conv = Conversation(channel=channel, external_id=external_id, lang="ru", state={}, created_at=now, updated_at=now)

@@ -9,4 +9,5 @@ RapidFuzz==4.0.1
 snowballstemmer==3.2.1
 anthropic==2.25.0
 twilio==9.14.1
+httpx==0.29.0
 python-multipart==0.0.37

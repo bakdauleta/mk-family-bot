@@ -20,7 +20,14 @@ class Settings(BaseSettings):
     anthropic_model: str = "claude-haiku-5-5"
     llm_timeout_sec: float = 8.0
 
-    # WhatsApp через Twilio
+    # WhatsApp через Meta Cloud API (основной канал)
+    meta_access_token: str = ""
+    meta_phone_number_id: str = ""
+    meta_app_secret: str = ""
+    meta_verify_token: str = ""
+    meta_graph_version: str = "v23.0"
+
+    # WhatsApp через Twilio (запасной канал)
     twilio_auth_token: str = ""
     twilio_account_sid: str = ""
     twilio_whatsapp_from: str = ""

@@ -1,4 +1,4 @@
-"""WhatsApp через Twilio: проверка подписи, разбивка длинных ответов, исходящие сообщения."""
+"""Исходящие в WhatsApp и запасной канал через Twilio. Основной канал, Meta Cloud API, в meta.py."""
 from __future__ import annotations
 
 import logging
@@ -8,35 +8,10 @@ from xml.sax.saxutils import escape
 from twilio.request_validator import RequestValidator
 
 from ..config import Settings
+from . import meta
+from .split import split_message
 
 log = logging.getLogger("mk.whatsapp")
-LIMIT = 1500  # у WhatsApp через Twilio предел 1600 символов на сообщение
-
-
-def split_message(text: str, limit: int = LIMIT) -> list[str]:
-    """Режет длинный ответ по абзацам, чтобы не разорвать строку с ценой."""
-    if len(text) <= limit:
-        return [text]
-    parts, cur = [], ""
-    for block in text.split("\n\n"):
-        while len(block) > limit:
-            cut = block.rfind("\n", 0, limit)
-            cut = cut if cut > 0 else limit
-            if cur:
-                parts.append(cur)
-                cur = ""
-            parts.append(block[:cut])
-            block = block[cut:].lstrip("\n")
-        if len(cur) + len(block) + 2 > limit and cur:
-            parts.append(cur)
-            cur = block
-        else:
-            cur = f"{cur}\n\n{block}" if cur else block
-    if cur:
-        parts.append(cur)
-    return parts
-
-
 def twiml(text: str) -> str:
     body = "".join(f"<Message>{escape(p)}</Message>" for p in split_message(text)) if text else ""
     return f'<?xml version="1.0" encoding="UTF-8"?><Response>{body}</Response>'
@@ -62,8 +37,10 @@ def join_link(settings: Settings) -> str:
 
 def send(settings: Settings, to: str, text: str) -> bool:
     """Исходящее сообщение (статус заказа, ответ оператора). Без ключей просто пишет в лог."""
+    if meta.ready(settings):
+        return meta.send(settings, to, text)
     if not (settings.twilio_account_sid and settings.twilio_auth_token and settings.twilio_whatsapp_from):
-        log.info("Twilio не настроен, сообщение клиенту не отправлено")
+        log.info("WhatsApp не подключён, сообщение клиенту не отправлено")
         return False
     from twilio.rest import Client
 

@@ -45,23 +45,29 @@ uvicorn app.main:app --port 8000
 | `ANTHROPIC_API_KEY` | ключ из Claude Console |
 | `PUBLIC_BASE_URL` | адрес сервиса с `https://`, без слэша в конце |
 | `OPERATOR_TOKEN` | длинный пароль для `/operator` |
-| `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN` | из Twilio Console |
-| `TWILIO_WHATSAPP_FROM` | `whatsapp:+14155238886` |
-| `TWILIO_SANDBOX_CODE` | код песочницы без слова `join` |
+| `META_PHONE_NUMBER_ID` | Phone number ID тестового номера |
+| `META_ACCESS_TOKEN` | токен из API Setup или постоянный токен |
+| `META_APP_SECRET` | App settings → Basic → App Secret |
+| `META_VERIFY_TOKEN` | любое придуманное слово, то же в настройках вебхука |
 
 Держите один экземпляр сервиса: очередь сообщений одного клиента хранится в памяти процесса.
 
 ## Подключение WhatsApp
 
-1. В Twilio Console откройте WhatsApp Sandbox ([инструкция Twilio](https://www.twilio.com/docs/whatsapp/sandbox)).
-2. В поле **When a message comes in** впишите `<адрес>/webhooks/whatsapp`, метод POST.
-3. Проверьте: отправьте на номер песочницы `join <код>`, затем «Хочу плов».
+Бот подключается напрямую через официальный Meta Cloud API. Тестовый номер Meta бесплатный, карта не нужна.
 
-В шапке веб-чата появится кнопка WhatsApp с уже вписанным кодом.
+1. На [developers.facebook.com](https://developers.facebook.com) нажмите **Create App**, выберите сценарий **Connect with customers through WhatsApp**.
+2. В разделе **API Setup** выберите тестовый номер (свой не подключайте) и добавьте до пяти своих телефонов как получателей.
+3. Перенесите в **Variables** сервиса: **Phone number ID**, **Access token**, **App Secret** (раздел App settings → Basic) и придуманное вами проверочное слово.
+4. В настройках вебхука WhatsApp укажите адрес `<адрес>/webhooks/meta` и то же проверочное слово, нажмите **Verify and save**, подпишитесь на поле `messages`.
+5. Напишите боту первым с добавленного телефона. После этого он сутки может отвечать любым текстом.
 
-Ограничения Twilio:
-- С пробного аккаунта бот отвечает только подтверждённым номерам, их не больше пяти. Чтобы писать мог любой, аккаунт нужен платный.
-- Каждый гость сначала отправляет `join <код>`. Через три дня это нужно повторить.
+Если бот молчит, откройте `<адрес>/health`: в поле `whatsapp.last_error` код последней ошибки Meta. `131030`: телефон не добавлен в получатели. `190`: закончился токен.
+
+- Временный токен живёт меньше суток. Перед съёмкой видео обновите его или сделайте постоянный: Business Settings → **System users** → **Generate token**.
+- На тестовый номер могут писать только добавленные телефоны. Для всех остальных есть веб-чат с тем же ботом.
+
+Запасной канал: Twilio. Вебхук `<адрес>/webhooks/whatsapp`, переменные `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_WHATSAPP_FROM`, `TWILIO_SANDBOX_CODE`. Если заданы ключи Meta, бот пишет клиентам через Meta.
 
 ## Тесты
 
