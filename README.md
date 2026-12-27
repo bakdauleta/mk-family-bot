@@ -46,6 +46,7 @@ uvicorn app.main:app --port 8000
 | `PUBLIC_BASE_URL` | адрес сервиса с `https://`, без слэша в конце |
 | `OPERATOR_TOKEN` | длинный пароль для `/operator` |
 | `META_PHONE_NUMBER_ID` | Phone number ID тестового номера |
+| `META_WABA_ID` | ID аккаунта для обмена сообщениями, там же, где номер. Бот сам подпишется на сообщения |
 | `META_ACCESS_TOKEN` | токен из API Setup или постоянный токен |
 | `META_APP_SECRET` | App settings → Basic → App Secret |
 | `META_VERIFY_TOKEN` | любое придуманное слово, то же в настройках вебхука |

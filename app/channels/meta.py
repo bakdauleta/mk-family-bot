@@ -23,7 +23,7 @@ MAX_BUTTONS, BUTTON_TITLE = 3, 20
 NOT_IN_LIST = 131030  # получатель не добавлен в список тестового номера
 
 # Последняя ошибка отправки: видна в /health, чтобы не искать её в логах
-status = {"sent": 0, "failed": 0, "last_error": ""}
+status = {"received": 0, "sent": 0, "failed": 0, "last_error": "", "subscribed": ""}
 
 
 @dataclass
@@ -48,6 +48,28 @@ def signature_ok(settings: Settings, body: bytes, header: str) -> bool:
         return False
     expected = "sha256=" + hmac.new(settings.meta_app_secret.encode(), body, hashlib.sha256).hexdigest()
     return hmac.compare_digest(expected.encode(), (header or "").encode())
+
+
+def subscribe(settings: Settings) -> bool:
+    """Подписывает приложение на сообщения аккаунта. Без этого Meta принимает адрес вебхука, но сообщения на него не шлёт."""
+    if not (ready(settings) and settings.meta_waba_id):
+        return False
+    url = f"https://graph.facebook.com/{settings.meta_graph_version}/{settings.meta_waba_id}/subscribed_apps"
+    try:
+        r = httpx.post(url, headers={"Authorization": f"Bearer {settings.meta_access_token}"}, timeout=15)
+        code = 0 if r.is_success else _error_code(r)
+    except httpx.HTTPError:
+        code = -1
+    status["subscribed"] = "ok" if not code else f"error {code}"
+    log.info("Подписка на сообщения WhatsApp: %s", status["subscribed"])
+    return not code
+
+
+def _error_code(r: httpx.Response) -> int:
+    try:
+        return int(r.json()["error"]["code"]) or r.status_code
+    except (ValueError, KeyError, TypeError):
+        return r.status_code
 
 
 def _text_of(m: dict) -> str | None:
@@ -116,12 +138,9 @@ def _post(settings: Settings, payload: dict) -> int:
         return -1
     if r.is_success:
         return 0
-    try:
-        code = int(r.json()["error"]["code"])
-    except (ValueError, KeyError, TypeError):
-        code = r.status_code
+    code = _error_code(r)
     log.warning("Meta не приняла сообщение: код %s", code)
-    return code or r.status_code
+    return code
 
 
 def send(settings: Settings, contact: str, text: str, quick: list[str] | None = None) -> bool:

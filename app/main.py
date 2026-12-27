@@ -31,6 +31,7 @@ STATIC = Path(__file__).parent / "static"
 async def lifespan(app: FastAPI):
     app.state.bot = BotService()
     log.info("Парсер: %s", app.state.bot.parser.status.mode)
+    meta.subscribe(get_settings())
     yield
 
 
@@ -110,6 +111,7 @@ async def meta_webhook(request: Request, tasks: BackgroundTasks, x_hub_signature
         found = meta.incoming(settings, json.loads(body))
     except (ValueError, AttributeError, TypeError):
         raise HTTPException(400, "Непонятный формат уведомления") from None
+    meta.status["received"] += len(found)
     for m in found:
         tasks.add_task(_answer_meta, bot(request), m)
     return {"ok": True}

@@ -23,6 +23,7 @@ class Settings(BaseSettings):
     # WhatsApp через Meta Cloud API (основной канал)
     meta_access_token: str = ""
     meta_phone_number_id: str = ""
+    meta_waba_id: str = ""  # ID аккаунта для обмена сообщениями: по нему бот сам подписывается на сообщения
     meta_app_secret: str = ""
     meta_verify_token: str = ""
     meta_graph_version: str = "v23.0"

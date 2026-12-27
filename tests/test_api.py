@@ -250,6 +250,15 @@ def test_meta_error_is_visible_but_order_survives(client, graph):
     assert client.get("/health").json()["whatsapp"]["last_error"] == ""
 
 
+def test_meta_subscribes_to_messages(graph, monkeypatch):
+    calls = []
+    monkeypatch.setattr(get_settings(), "meta_waba_id", "2117")
+    monkeypatch.setattr(meta.httpx, "post", lambda url, headers, timeout: calls.append(url) or httpx.Response(200, json={"success": True}))
+    assert meta.subscribe(get_settings()) and calls == ["https://graph.facebook.com/v23.0/2117/subscribed_apps"]
+    monkeypatch.setattr(meta.httpx, "post", lambda url, headers, timeout: httpx.Response(400, json={"error": {"code": 190}}))
+    assert not meta.subscribe(get_settings()) and meta.status["subscribed"] == "error 190"
+
+
 def test_meta_limits():
     long = "\n\n".join(f"• {n} × Блюдо — 1 000 ₸" for n in range(300))
     bodies = meta._bodies(long, ["Беру", "Дешевле", "Другой вариант", "Без острого"])
