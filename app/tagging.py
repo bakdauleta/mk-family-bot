@@ -171,6 +171,12 @@ def compute_tags(*, restaurant: str, category: str, name: str, composition: str 
         add("maybe_meat", "recipe")
     elif _has(VEG_NAME, n):
         add("veg", "name")
+    # Мясо есть, но какое — не написано («плов», «манты»). Тому, кто не ест говядину, такое сами не предлагаем.
+    if role not in ("drink", "dessert", "bread", "sauce"):
+        parts = [x for x in re.split(r"[,;+]", (composition or "").lower()) if x.strip()] if role == "combo" and composition else [name]
+        if any(_has(MEAT_RISK, norm(x)) and not any(_has(pat, norm(x)) for pat in PROTEIN.values()) for x in parts) and \
+                not (role != "combo" and has_animal):
+            add("unknown_meat", "recipe")
 
     # кухня
     if restaurant == "Wok Point" and role in ("main", "soup", "combo", "snack") and not _has(FASTFOOD + r"|кебаб", n):

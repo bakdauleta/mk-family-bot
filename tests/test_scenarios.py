@@ -4,9 +4,12 @@
 """
 from __future__ import annotations
 
+import re
+
 import pytest
 from sqlalchemy import select
 
+from app import clock
 from app.db import session_scope
 from app.models import Conversation, Order
 
@@ -352,7 +355,7 @@ def test_43_night_preorder(chat):
     text = chat("казахская кухня на двоих")
     assert "закрыт" in text and "сегодня в 12:00" in text
     code = chat.finish("самовывоз")
-    assert orders(code)[0].desired_at.hour == 12
+    assert clock.local(orders(code)[0].desired_at).hour == 12
 
 
 def test_44_traveler_branches(chat):
@@ -625,3 +628,47 @@ def test_random_walk(new_chat, service, seed):
                 assert service.schedule.check(o.restaurant.name, o.fulfilment, at, now).ok
                 assert o.items_total == sum(i.price_kzt * i.qty for i in o.items) > 0
                 assert o.fulfilment == "pickup" or (o.address and o.zone)
+
+
+# ---------- предпочтения ----------
+def test_beef_refused_never_offered_unknown_meat(service):
+    """Не ест говядину: не предлагаем ни говядину, ни «плов» или «манты», где вид мяса в базе не указан."""
+    from app.recommend import Prefs
+
+    for people, budget in ((1, 6000), (2, 9000), (4, 20000), (12, 40000)):
+        for cuisines in ([], ["uzbek"], ["kazakh"], ["turkish"]):
+            for pr in service.recommender.propose(Prefs(people=people, budget=budget, cuisines=cuisines, exclude={"beef"}), clock.now(), limit=8):
+                for item_id, _ in pr.lines:
+                    assert not service.catalog.get(item_id).has("beef", "unknown_meat"), service.catalog.get(item_id).title
+
+
+def test_avoided_dish_stays_away(service):
+    """«Плов не хочу»: плова нет ни отдельно, ни внутри комбо."""
+    from app.recommend import Prefs
+
+    found = service.recommender.propose(Prefs(people=2, budget=9000, cuisines=["uzbek"], avoid=["плов"]), clock.now(), limit=8, per_restaurant=5)
+    assert found
+    for pr in found:
+        for item_id, _ in pr.lines:
+            it = service.catalog.get(item_id)
+            assert "плов" not in f"{it.name} {it.composition or ''}".lower()
+
+
+def test_liking_is_not_a_dish_name(chat):
+    text = chat("люблю курицу, не ем говядину и острое, нас двое, до 9000")
+    assert chat.pending == "proposal" and "нет" not in text.split("\n")[0]
+    assert "кур" in text.lower() or "чикен" in text.lower()
+    text = chat("а рыбу лучше")
+    assert chat.pending == "proposal" and re.search("филадельф|лосос|рыб|семг|судак", text.lower())
+
+
+def test_fish_is_fine_without_meat(chat):
+    text = chat("не ем мясо, рыбу можно, нас двое до 10000")
+    assert chat.pending == "proposal" and re.search("филадельф|лосос|рыб|семг|судак", text.lower())
+
+
+def test_refused_dish_leaves_accepted_set(chat):
+    chat("узбекскую на двоих до 9000", "не хочу плов")
+    assert "плов" not in chat.last.text.lower()
+    chat("беру", "нет", "шашлык не хочу")
+    assert "шашлык" not in " ".join(n for c in chat.cart.values() for n in c).lower() or chat.pending == "proposal"

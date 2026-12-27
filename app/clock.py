@@ -19,6 +19,11 @@ def now() -> datetime:
     return datetime.now(tz())
 
 
+def local(value: datetime) -> datetime:
+    """Время из базы в часах Актобе: PostgreSQL отдаёт его в часовом поясе сервера, SQLite без пояса."""
+    return value.replace(tzinfo=tz()) if value.tzinfo is None else value.astimezone(tz())
+
+
 def set_fixed(value: datetime | None) -> None:
     global _fixed
     if value is not None and value.tzinfo is None:

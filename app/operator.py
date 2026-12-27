@@ -18,10 +18,10 @@ NEXT = {"new": {"accepted", "cancelled"}, "accepted": {"done", "cancelled"}, "do
 def _order(o: Order) -> dict:
     return {
         "id": o.id, "code": o.group_code, "status": o.status, "restaurant": o.restaurant.name, "branch": o.branch_address,
-        "fulfilment": o.fulfilment, "zone": o.zone, "address": o.address, "desired_at": o.desired_at.isoformat(),
+        "fulfilment": o.fulfilment, "zone": o.zone, "address": o.address, "desired_at": clock.local(o.desired_at).isoformat(),
         "payment": o.payment, "people": o.people, "comment": o.comment, "items_total": o.items_total,
         "delivery_free": o.delivery_free, "courier_from": o.courier_from, "contact": o.contact, "channel": o.channel,
-        "conversation_id": o.conversation_id, "created_at": o.created_at.isoformat(),
+        "conversation_id": o.conversation_id, "created_at": clock.local(o.created_at).isoformat(),
         "items": [{"id": i.item_id, "name": i.name, "price": i.price_kzt, "qty": i.qty, "sum": i.price_kzt * i.qty} for i in o.items],
     }
 
@@ -54,13 +54,13 @@ def set_status(settings: Settings, order_id: int, status: str) -> dict:
 def help_requests() -> list[dict]:
     with session_scope() as s:
         convs = s.scalars(select(Conversation).where(Conversation.needs_operator).order_by(Conversation.updated_at.desc()).limit(50))
-        return [{"id": c.id, "channel": c.channel, "contact": c.external_id, "updated_at": c.updated_at.isoformat()} for c in convs]
+        return [{"id": c.id, "channel": c.channel, "contact": c.external_id, "updated_at": clock.local(c.updated_at).isoformat()} for c in convs]
 
 
 def transcript(conversation_id: int) -> list[dict]:
     with session_scope() as s:
         rows = s.scalars(select(Message).where(Message.conversation_id == conversation_id).order_by(Message.id.desc()).limit(100))
-        return [{"id": m.id, "role": m.role, "text": m.text, "at": m.created_at.isoformat()} for m in reversed(list(rows))]
+        return [{"id": m.id, "role": m.role, "text": m.text, "at": clock.local(m.created_at).isoformat()} for m in reversed(list(rows))]
 
 
 def reply(settings: Settings, conversation_id: int, text: str, close: bool = False) -> dict:

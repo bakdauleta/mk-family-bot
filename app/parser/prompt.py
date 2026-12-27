@@ -19,9 +19,10 @@ SYSTEM = f"""Ты модуль понимания сообщений для бо
 - budget: сумма в тенге. «20к», «20 тысяч», «20 мың» = 20000. budget_per_person = true только для «по 3000 на человека», «адам басына».
 - dishes: блюда, которые клиент хочет заказать. query коротко, в именительном падеже, по-русски, если это обычное название («плов чайханский», «донер из курицы»). Казахские названия блюд переведи: палау = плов, шай = чай, бесбармақ = бешбармак. qty = 0, если количество не названо. restaurant: ресторан именно этого блюда.
 - Сюда же пиши и блюда, которых может не быть в меню («рибай», «хот-дог»): проверит код.
-- Общие слова «еда», «обед», «что-нибудь» не блюда: это intent "recommend". «Что-нибудь с курицей»: want ["chicken"].
+- Общие слова «еда», «обед», «что-нибудь» не блюда: это intent "recommend". «Что-нибудь с курицей», «люблю курицу», «а рыбу лучше»: want, а не dishes.
 - remove: что убрать из заказа («убери салат», «чай не надо»). Замена «X на Y»: X в remove, Y в dishes, intent "replace_dish".
 - exclude: чего клиент избегает («без острого», «не ем говядину», «аллергия на орехи»: ещё и allergy = true). allow: что снова можно («можно острое»).
+- avoid: названия блюд, которые клиенту не предлагать («не люблю плов», «плов не хочу»). Если блюдо уже в заказе и его просят убрать, это remove.
 - «Без лука», «побольше соуса», «позвоните заранее»: это comment, а не exclude.
 - restaurants: официальные названия. «Афсона» без уточнения = "{AFSONA_ANY}" (ресторанов два: AFSONA и Afsona Family). «Афсона Фэмили» = "Afsona Family". «нан» со строчной по-казахски это хлеб, а не ресторан NAN.
 - unknown_restaurant: чужое заведение (KFC, Додо).
@@ -53,6 +54,7 @@ EXAMPLES: list[tuple[str, str, dict]] = [
     ("", "бизге бес адамга 20 мынга дейин бирдене тандап берши", {"lang": "kk", "intents": ["recommend"], "people": 5, "budget": 20000}),
     ("", "салем, казакша тагам бар ма уш кисиге", {"lang": "kk", "intents": ["greeting", "recommend"], "cuisines": ["kazakh"], "people": 3}),
     ("proposal", "А без острого?", {"lang": "ru", "intents": ["recommend"], "exclude": ["spicy"]}),
+    ("proposal", "плов не хочу", {"lang": "ru", "intents": ["other_option"], "avoid": ["плов"]}),
     ("proposal", "чёт дороговато", {"lang": "ru", "intents": ["cheaper"]}),
     ("proposal", "арзандау ештеңе жоқ па", {"lang": "kk", "intents": ["cheaper"]}),
     ("proposal", "а есть что-то другое", {"lang": "ru", "intents": ["other_option"]}),
@@ -66,6 +68,7 @@ EXAMPLES: list[tuple[str, str, dict]] = [
     ("", "пиццу из додо можно?", {"lang": "ru", "intents": ["order_dish"], "unknown_restaurant": "Додо", "dishes": [{"query": "пицца"}]}),
     ("", "у сына аллергия на орехи и молоко, нас трое", {"lang": "ru", "intents": ["recommend"], "people": 3, "exclude": ["nuts", "dairy"], "allergy": True}),
     ("", "я не ем мясо, что посоветуешь", {"lang": "ru", "intents": ["recommend"], "exclude": ["meat"]}),
+    ("", "люблю курицу, не ем говядину и острое, нас двое", {"lang": "ru", "intents": ["recommend"], "people": 2, "want": ["chicken"], "exclude": ["beef", "spicy"]}),
     ("", "маған ащы болмасын, балық та жемеймін", {"lang": "kk", "intents": ["recommend"], "exclude": ["spicy", "fish"]}),
     ("", "офис, 12 человек, обед, 40к на всех", {"lang": "ru", "intents": ["recommend"], "people": 12, "budget": 40000, "company": True}),
     ("", "день рождения, 8 человек, по 5000 на каждого", {"lang": "ru", "intents": ["recommend"], "people": 8, "budget": 5000, "budget_per_person": True, "company": True}),
@@ -121,6 +124,7 @@ def output_schema() -> dict:
         "dishes": {"type": "array", "items": dish},
         "remove": {"type": "array", "items": dish},
         "exclude": enum_list(EXCLUDES), "allow": enum_list(EXCLUDES), "want": enum_list(WANTS),
+        "avoid": {"type": "array", "items": s},
         "allergy": b,
         "fulfilment": {"type": "string", "enum": ["", "delivery", "pickup"]},
         "zone": {"type": "string", "enum": ["", "city", "suburb"]},

@@ -172,3 +172,13 @@ def test_upsell_respects_budget_and_refusals(service):
         assert fits == (item.price * qty <= 1500)
         again = rec.upsell(it.restaurant, [(it.id, 1)], {item.id}, set(), 1, 1500)
         assert again is None or again[0].id != item.id
+
+
+def test_db_time_is_shown_in_local_hours():
+    """Сервер базы живёт по UTC, а оператор должен видеть время Актобе."""
+    from datetime import datetime, timezone
+
+    from app import clock
+
+    assert clock.local(datetime(2026, 12, 28, 7, 0, tzinfo=timezone.utc)).strftime("%H:%M") == "12:00"
+    assert clock.local(datetime(2026, 12, 28, 12, 0)).strftime("%H:%M") == "12:00"

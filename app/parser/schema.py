@@ -59,6 +59,7 @@ class Parsed(BaseModel):
     exclude: list[str] = Field(default_factory=list)
     allow: list[str] = Field(default_factory=list)  # «можно острое»: снять ограничение
     want: list[str] = Field(default_factory=list)
+    avoid: list[str] = Field(default_factory=list)  # «не хочу плов»: это блюдо больше не предлагать
     allergy: bool = False
     fulfilment: Literal["", "delivery", "pickup"] = ""
     zone: Literal["", "city", "suburb"] = ""
@@ -88,6 +89,7 @@ class Parsed(BaseModel):
         self.exclude = [c for c in dict.fromkeys(self.exclude) if c in EXCLUDES]
         self.allow = [c for c in dict.fromkeys(self.allow) if c in EXCLUDES]
         self.want = [c for c in dict.fromkeys(self.want) if c in WANTS]
+        self.avoid = [a.strip()[:40] for a in dict.fromkeys(self.avoid) if len(a.strip()) > 2][:10]
         self.restaurants = [r for r in dict.fromkeys(self.restaurants) if r in RESTAURANTS or r == AFSONA_ANY]
         self.topic = self.topic if self.topic in TOPICS else ""
         self.people = self.people if 0 < self.people <= 100_000 else 0

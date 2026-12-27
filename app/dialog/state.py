@@ -42,6 +42,7 @@ class State(BaseModel):
     restaurants: list[str] = Field(default_factory=list)
     exclude: list[str] = Field(default_factory=list)
     want: list[str] = Field(default_factory=list)
+    avoid: list[str] = Field(default_factory=list)  # блюда, которые клиент просил не предлагать
     allergy: bool = False
     company: bool = False
     pref_asked: bool = False

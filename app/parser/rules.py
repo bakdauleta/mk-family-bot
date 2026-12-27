@@ -79,6 +79,42 @@ EXCLUDE_KZ = {
     "nuts": r"жангаксыз", "meat": r"етс[иы]з", "fish": r"балыксыз", "chicken": r"тауыксыз", "horse": r"жылкысыз|казысыз",
 }
 
+# Продукты во всех падежах, для «не ем говядину и острое» и «люблю курицу»
+FOODS: dict[str, str] = {
+    "spicy": r"остр(?:ое|ого|ую|ый|ые|ых|ая|ой|енькое|енького)|а[щш]ы(?:ны)?", "dairy": r"молочн\w+|молок[оа]|лактоз\w*|сыра?|сливк\w*|сут(?:ти)?",
+    "nuts": r"орех\w*|арахис\w*|жангак\w*", "pork": r"свинин\w*|шошка(?:\s+ет\w*)?", "gluten": r"глютен\w*", "egg": r"яиц\w*|яйц\w*|жумыртка\w*",
+    "chicken": r"куриц\w*|курятин\w*|курочк\w*|курин(?:ое|ого)|тауык\w*(?:\s+ет\w*)?", "beef": r"говядин\w*|телятин\w*|сиыр\w*(?:\s+ет\w*)?",
+    "lamb": r"баранин\w*|кой(?:дын)?\s+ет\w*", "horse": r"конин\w*|жылкы\w*(?:\s+ет\w*)?", "fish": r"рыб(?:а|у|ы|е|ой|ку|ное|ного)|балык(?:ты|тан|пен)?",
+    "seafood": r"морепродукт\w*|кревет\w*", "meat": r"мяс(?:о|а|ом|ное|ного)|ет(?:ти)?",
+}
+LIKABLE = ("chicken", "beef", "lamb", "horse", "fish", "seafood")  # то, что можно попросить: «лучше рыбу»
+_FOOD = "|".join(FOODS.values())
+_LIKABLE = "|".join(FOODS[k] for k in LIKABLE)
+_NOT_EAT = (r"не\s+(?:ем|едим|ест|едят|кушаю|кушаем|люблю|любим|любит|любят|переношу|переносим|хочу|хотим|надо|нужно|буду|будем|употребля\w+)|"
+            r"терпеть\s+не\s+могу")
+_NOT_EAT_KZ = r"же(?:й)?ме(?:й)?\w*|болмасын|керек\s+емес|унатпай\w*|жаратпай\w*|косылмасын|коспа\w*"
+_LIKE = r"люблю|любим|любит|любят|обожаю|обожаем|предпочита\w+|нрав(?:и|я)тся|хочется"
+_LIKE_KZ = r"жаксы\s+кор\w*|унат(?:а|ам)\w*|унайды|дурыс(?:ырак)?|болсын|жей(?:мин|миз)\w*"
+_REFUSE_BEFORE = re.compile(rf"\b(?P<neg>без|кроме|нельзя|{_NOT_EAT}|(?:{_ALLERGY})\s+на)\s+(?:всего\s+|ничего\s+|все\s+)?(?={_FOOD})")
+_REFUSE_AFTER = re.compile(rf"\b(?P<foods>(?:{_FOOD})(?:\s*(?:\b(?:та|те|да|де)\b)?\s*(?:,|\bи\b|\bжане\b|\bмен\b)\s*(?:{_FOOD}))*)\s*(?:(?:я|мы|та|те|да|де|нам|мне|вообще|совсем)\s+)*"
+                           rf"\b(?:нельзя|{_NOT_EAT}|{_NOT_EAT_KZ})(?!\s+(?:{_FOOD})\b)\b")
+_FOOD_AT = re.compile(rf"\s*(?P<food>{_FOOD})\b")
+_NEXT_FOOD = re.compile(rf"\s*(?:,\s*(?:и\s+|ни\s+)?|\bи\s+|\bили\s+|\bни\s+)(?:на\s+|без\s+)?(?P<food>{_FOOD})\b(?!\s+(?:{_LIKE}|можно|лучше|буду|будем|ем|едим|хочу|хотим|нормально|ок)\b)")
+# После продукта не должно идти продолжение названия: «лучше курицу по-китайски» — это блюдо
+_NOT_A_DISH = r"(?!\s*-?\s*(?:по|с|со|под|из|гриль|терияки|кари|карри|на\s+(?:гриле|мангале|углях)|в\s+(?!\d|офис|обед))\b)"
+_LIKES = [re.compile(p) for p in (
+    rf"\b(?:(?:{_LIKE}|лучше|больше|скорее)\s+)+(?:бы\s+|всего\s+|все\s+же\s+)?(?:что\s*-?\s*(?:то|нибудь)\s+)?(?:с\s+|по\s+|из\s+)?"
+    rf"(?P<foods>(?:{_LIKABLE})(?:\s*(?:,|\bи\b|\bили\b)\s*(?:{_LIKABLE}))*)\b{_NOT_A_DISH}",
+    rf"\b(?P<foods>(?:{_LIKABLE})(?:\s*(?:,|\bи\b|\bили\b|\bжане\b)\s*(?:{_LIKABLE}))*)\s+(?:(?:я|мы|бы)\s+)?(?:{_LIKE}|лучше|{_LIKE_KZ})\b",
+    rf"\b(?P<foods>{_LIKABLE})\s+(?:бирдене\w*|бир\s*нарсе\w*|тама[кг]\w*|тагам\w*)",
+    r"\b(?P<foods>(?:тауык|сиыр|кой|жылкы)\w*\s+ет(?:инен|имен))\b",
+)]
+
+
+def _foods_in(text: str, keys: tuple[str, ...] = tuple(FOODS)) -> list[str]:
+    return [k for k in keys if re.search(rf"\b(?:{FOODS[k]})\b", text)]
+
+
 ORDER_VERB = re.compile(
     r"\b(хочу|хотим|хотел\w*|закаж\w*|заказать|заказыва\w*|добав\w*|возьм\w*|беру|берем|дай\w*|нужн\w*|мне|нам|есть ли|есть|"
     r"буду|будем|привез\w*|положи\w*|маган|бизге|керек|кос\w*|бери\w*|аламын|аламыз|калаймын|можно|бар ма|заверни\w*)\b"
@@ -305,15 +341,55 @@ class RuleParser:
         return t
 
     # ---------- кухни и ограничения ----------
+    @staticmethod
+    def _refused(t: str, p: Parsed) -> str:
+        """Отказ относится ко всему списку: «не ем говядину, баранину и острое»."""
+        def add(keys: list[str]) -> None:
+            p.exclude.extend(k for k in keys if k not in p.exclude)
+
+        while m := _REFUSE_BEFORE.search(t):
+            end = m.end()
+            first = _FOOD_AT.match(t, end)
+            if not first:
+                break
+            add(_foods_in(first["food"]))
+            end = first.end()
+            while nxt := _NEXT_FOOD.match(t, end):
+                if m["neg"] in ("без", "кроме") and re.search(r"(?:ину|ицу|чку|тину|ыбу)$", nxt["food"]):
+                    break  # «без острого, курицу»: второе слово уже просьба, а не отказ
+                add(_foods_in(nxt["food"]))
+                end = nxt.end()
+            t = t[: m.start()] + " " + t[end:]
+        while m := _REFUSE_AFTER.search(t):
+            foods, start = m["foods"], m.start("foods")
+            before = re.split(r"[,;.!?]", t[:start])[-1]
+            if "," in foods and re.sub(r"\b(?:я|мы|маган|бизге|а|и|но)\b", "", before).strip():
+                cut = foods.rindex(",") + 1  # «хочу курицу, рыбу не ем»: отказ только от последнего
+                foods, start = foods[cut:], start + cut
+            add(_foods_in(foods))
+            t = t[:start] + " " + t[m.end():]
+        return t
+
+    def _liked(self, t: str, p: Parsed) -> str:
+        """«Люблю курицу», «а рыбу лучше»: это пожелание к подбору, а не название блюда."""
+        for pattern in _LIKES:
+            m = pattern.search(t)
+            if not m:
+                continue
+            p.want.extend(k for k in _foods_in(m["foods"], LIKABLE) if k not in p.want)
+            t = t[: m.start()] + " " + t[m.end():]
+        return t
+
     def _excludes(self, t: str, p: Parsed, ctx: Context) -> str:
         if re.search(_ALLERGY + r"|аллерги", t):
             p.allergy = True
+        t = self._refused(t, p)
         for key, pat in EXCLUDE_WORDS.items():
             neg = (rf"\b(?:без|кроме)\s+(?:всего\s+|ничего\s+)?(?:{pat})|(?:{_ALLERGY})\s+на\s+(?:\w+\s+и\s+)?(?:{pat})|"
                    rf"\bне\s+(?:ем|едим|ест|люблю|любим|переношу|хочу|хотим|надо|нужно)\s+(?:{pat})|(?:{pat})\s+(?:нельзя|не\s+(?:ем|едим|ест|люблю|любим|надо|нужно|хочу|хотим|переношу))")
             m = re.search(neg, t)
             if key == "spicy":
-                m = m or re.search(r"\bне\s*остр\w*", t)
+                m = m or re.search(r"\bне\s*(?:(?:слишком|очень|сильно|особо|совсем|такое)\s+)?остр\w*|\bничего\s+остр\w*|\bне\s+люб\w+,?\s+когда\s+остр\w*", t)
             if m:
                 p.exclude.append(key)
                 t = t[: m.start()] + " " + t[m.end():]
@@ -321,6 +397,7 @@ class RuleParser:
             if re.search(pat, t):
                 p.exclude.append(key)
                 t = re.sub(pat, " ", t)
+        t = self._liked(t, p)
         if m := re.search(r"\b(для\s+)?(детей|детям|ребенку|ребенка|детск\w+|балалар\w*|балам\w*)\b(\s+меню)?", t):
             if not self.catalog.search(re.split(r"[,;.?]", t[m.start():])[0]) and not re.search(r"\d\s*(детей|детям)", t):
                 p.want.append("kids")
@@ -766,12 +843,17 @@ class RuleParser:
             elif word not in {"меня", "нас"}:
                 p.comment = "без " + re.sub(r"\s*\b(пожалуйста|плиз|пж|и|а|на|с|в)$", "", m[1])
             t = t[: m.start()] + " " + t[m.end():]
-        if m := re.search(r"([^,;.]+?)\s+(не\s+надо|не\s+нужн\w*|керек\s+емес)", t):
+        if m := re.search(r"([^,;.]+?)\s+(не\s+(?:надо|нужн\w*|хочу|хотим|буду|будем|люблю|любим|ем|едим)|керек\s+емес|жемей\w*)\b", t) \
+                or re.search(r"\bне\s+(?:надо|нужн\w*|хочу|хотим|буду|будем|люблю|любим|ем|едим)\s+([^,;.]+)", t):
             d, _ = self._segment_dish(m[1], p, ctx)
             t = t[: m.start()] + " " + t[m.end():]  # «пицца керек емес» — точно не заказ пиццы
             if d and any(any(w.startswith(d.query[:4]) for w in k.split()) for k in known):
                 p.remove.append(d)
                 p.add("remove_dish")
+                return leftover
+            if d and not re.search(r"[а-я]{4,}", t):  # «не хочу плов»: плова в заказе нет, значит просят подобрать другое
+                p.avoid.append(d.query)
+                p.add("other_option" if ctx.pending == "proposal" else "recommend")
                 return leftover
 
         p.add_to = bool(ADD_VERB.search(t) or ADD_VERB.search(plain))

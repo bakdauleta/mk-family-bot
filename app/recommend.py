@@ -8,6 +8,7 @@ from itertools import combinations
 
 from .menu import Catalog, Item
 from .schedule import Schedule
+from .text import norm, stem
 
 MEAL_ROLES = ("main", "soup")
 PROTEINS = ("chicken", "beef", "lamb", "horse", "fish", "seafood")
@@ -34,6 +35,7 @@ class Prefs:
     cuisines: list[str] = field(default_factory=list)
     restaurants: list[str] = field(default_factory=list)
     exclude: set[str] = field(default_factory=set)
+    avoid: list[str] = field(default_factory=list)
     want: set[str] = field(default_factory=set)
 
 
@@ -61,7 +63,17 @@ def allowed(item: Item, exclude: set[str]) -> bool:
                 return False
         elif item.has(ex, f"maybe_{ex}"):
             return False
+        elif ex in ("chicken", "beef", "lamb", "horse") and item.has("unknown_meat"):
+            return False
     return True
+
+
+def unwanted(item: Item, avoid: list[str]) -> bool:
+    """«Плов не хочу»: ни отдельным блюдом, ни внутри набора."""
+    if not avoid:
+        return False
+    have = {stem(t) for t in norm(f"{item.name} {item.composition or ''}").split()}
+    return any((want := {stem(t) for t in norm(dish).split()}) and want <= have for dish in avoid)
 
 
 class Recommender:
@@ -109,6 +121,7 @@ class Recommender:
 
     def _pool(self, restaurant: str, prefs: Prefs) -> list[Item]:
         items = [i for i in self.catalog.of(restaurant) if allowed(i, prefs.exclude)]
+        items = [i for i in items if not unwanted(i, prefs.avoid)]
         return [i for i in items if not any(t in NOT_BY_DEFAULT for t in i.name_tokens)]
 
     def _mains(self, pool: list[Item], prefs: Prefs) -> list[Item]:

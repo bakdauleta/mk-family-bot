@@ -15,7 +15,7 @@ from ..delivery import Delivery
 from ..menu import ROLE_WORDS, Catalog, Item
 from ..parser.rules import ORDINALS
 from ..parser.schema import AFSONA_ANY, Dish, Parsed, TimeRef
-from ..recommend import NOT_BY_DEFAULT, Prefs, Proposal, Recommender, allowed
+from ..recommend import NOT_BY_DEFAULT, Prefs, Proposal, Recommender, allowed, unwanted
 from ..schedule import Schedule, round_up
 from ..text import money, norm, stem
 from . import texts
@@ -112,7 +112,7 @@ class _Turn:
         if st.cap:
             budget = min(budget, st.cap) if budget else st.cap
         return Prefs(people=st.people or None, budget=budget, cuisines=list(st.cuisines), restaurants=rests,
-                     exclude=set(st.exclude), want={w for w in st.want if w not in ("no_preference", "not_spicy_ok")})
+                     exclude=set(st.exclude), avoid=list(st.avoid), want={w for w in st.want if w not in ("no_preference", "not_spicy_ok")})
 
     # ---------- ход ----------
     def run(self) -> TurnResult:
@@ -245,7 +245,7 @@ class _Turn:
             if st.carts and not self._cart_from_proposal():
                 return self._params_with_cart()
             if st.carts and st.pending in ("confirm", "payment", "address", "zone", "time", "time_suggest", "fulfilment", "branch") and not (
-                p.people or p.budget or p.exclude or p.cuisines
+                p.people or p.budget or p.exclude or p.cuisines or any(unwanted(self.item(x.item_id), p.avoid) for ls in st.carts.values() for x in ls)
             ):
                 return self.next()
             return self._propose()
@@ -302,11 +302,22 @@ class _Turn:
                 st.exclude.append(e)
                 changed = True
             st.want = [w for w in st.want if w != e]
+        for dish in p.avoid:
+            if dish not in st.avoid:
+                st.avoid.append(dish)
+                changed = True
         for a in p.allow:
             if a in st.exclude:
                 st.exclude.remove(a)
                 changed = True
         wants = [w for w in p.want if w != "no_preference"]
+        for w in wants:  # «а рыбу лучше» снимает прежнее «не хочу рыбу», но не аллергию
+            if w in st.exclude and w not in p.exclude and not st.allergy:
+                st.exclude.remove(w)
+                changed = True
+        if "meat" in st.exclude and set(wants) & {"fish", "seafood"}:  # «мясо не ем, рыбу можно»
+            st.exclude = [e for e in st.exclude if e != "meat"] + [e for e in ("chicken", "beef", "lamb", "horse") if e not in st.exclude]
+            changed = True
         if wants and set(wants) != set(st.want):
             st.want, changed = wants, True
         if p.allergy:
