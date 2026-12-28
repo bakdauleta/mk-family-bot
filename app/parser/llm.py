@@ -1,10 +1,12 @@
-"""Парсер на Claude и связка «Claude + правила»."""
+"""Парсеры на языковых моделях (Gemini, Claude) и связка «AI + правила»."""
 from __future__ import annotations
 
 import json
 import logging
 import time
 from dataclasses import dataclass, field
+
+import httpx
 
 from ..config import Settings
 from .prompt import output_schema, system_prompt
@@ -14,7 +16,81 @@ from .schema import Context, Parsed
 log = logging.getLogger("mk.parser")
 
 
+def user_message(text: str, ctx: Context) -> str:
+    context = {"pending": ctx.pending, "lang": ctx.lang, "last_bot": ctx.last_bot[-300:], "options_count": ctx.options_count,
+               "in_order": ctx.known_dishes[:15], "local_hour": ctx.hour}
+    safe = text.replace("<", "‹").replace(">", "›")  # клиент не может закрыть тег и выйти за границы данных
+    return f"Контекст: {json.dumps(context, ensure_ascii=False)}\n<client_message>\n{safe}\n</client_message>"
+
+
+def finish(raw: dict, source: str) -> Parsed:
+    parsed = Parsed.model_validate(raw)
+    parsed.source = source
+    return parsed.clean()
+
+
+class GeminiError(RuntimeError):
+    """Ответ Gemini с ошибкой. В тексте только код: подробности могут содержать номер проекта."""
+
+
+class GeminiParser:
+    """Google Gemini, бесплатный тариф. Моделей несколько: если у первой кончился лимит, спрашиваем вторую."""
+
+    name = "gemini"
+    URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+    NONE = "none"  # пустую строку в списке допустимых значений Gemini не принимает, поэтому «нет данных» здесь пишется словом
+
+    def __init__(self, settings: Settings, client: httpx.Client | None = None):
+        self.models = [m.strip() for m in settings.gemini_model.split(",") if m.strip()]
+        self.client = client or httpx.Client(timeout=settings.llm_timeout_sec)
+        self._headers = {"x-goog-api-key": settings.gemini_api_key}  # в заголовке, а не в адресе: адреса попадают в логи
+        self._system = system_prompt() + f'\nЕсли в списке допустимых значений поля есть "{self.NONE}", пиши его вместо пустой строки.'
+        self._schema = self._without_empty(output_schema())
+
+    def parse(self, text: str, ctx: Context) -> Parsed:
+        body = {
+            "systemInstruction": {"parts": [{"text": self._system}]},
+            "contents": [{"role": "user", "parts": [{"text": user_message(text, ctx)}]}],
+            "generationConfig": {
+                "maxOutputTokens": 2000,
+                "thinkingConfig": {"thinkingLevel": "minimal"},
+                "responseFormat": {"text": {"mimeType": "APPLICATION_JSON", "schema": self._schema}},
+            },
+        }
+        for n, model in enumerate(self.models, 1):
+            r = self.client.post(self.URL.format(model=model), headers=self._headers, json=body)
+            if r.status_code == 200:
+                break
+            log.warning("Gemini %s: HTTP %s %s", model, r.status_code, r.text[:500])
+            if r.status_code not in (404, 429, 500, 503) or n == len(self.models):
+                raise GeminiError(f"{model}: HTTP {r.status_code} {self._reason(r)}")
+        parts = r.json()["candidates"][0]["content"]["parts"]
+        raw = json.loads("".join(p.get("text", "") for p in parts if not p.get("thought")))
+        return finish(self._restore(raw), self.name)
+
+    @staticmethod
+    def _reason(r: httpx.Response) -> str:
+        try:
+            return str(r.json()["error"]["status"])
+        except (ValueError, KeyError, TypeError):
+            return ""
+
+    def _without_empty(self, schema):
+        if isinstance(schema, dict):
+            return {k: [v or self.NONE for v in x] if k == "enum" else self._without_empty(x) for k, x in schema.items()}
+        return [self._without_empty(x) for x in schema] if isinstance(schema, list) else schema
+
+    def _restore(self, value):
+        if isinstance(value, dict):
+            return {k: self._restore(v) for k, v in value.items()}
+        if isinstance(value, list):
+            return [self._restore(v) for v in value]
+        return "" if value == self.NONE else value
+
+
 class ClaudeParser:
+    name = "claude"
+
     def __init__(self, settings: Settings, client=None):
         self.model = settings.anthropic_model
         if client is None:
@@ -26,21 +102,25 @@ class ClaudeParser:
         self._schema = output_schema()
 
     def parse(self, text: str, ctx: Context) -> Parsed:
-        context = {"pending": ctx.pending, "lang": ctx.lang, "last_bot": ctx.last_bot[-300:], "options_count": ctx.options_count,
-                   "in_order": ctx.known_dishes[:15], "local_hour": ctx.hour}
-        safe = text.replace("<", "‹").replace(">", "›")  # клиент не может закрыть тег и выйти за границы данных
         response = self.client.messages.create(
             model=self.model,
             max_tokens=900,
             thinking={"type": "disabled"},
             system=self._system,
             output_config={"format": {"type": "json_schema", "schema": self._schema}, "effort": "low"},
-            messages=[{"role": "user", "content": f"Контекст: {json.dumps(context, ensure_ascii=False)}\n<client_message>\n{safe}\n</client_message>"}],
+            messages=[{"role": "user", "content": user_message(text, ctx)}],
         )
         raw = "".join(b.text for b in response.content if getattr(b, "type", "") == "text")
-        parsed = Parsed.model_validate(json.loads(raw))
-        parsed.source = "claude"
-        return parsed.clean()
+        return finish(json.loads(raw), self.name)
+
+
+def make_ai(settings: Settings) -> GeminiParser | ClaudeParser | None:
+    """Какой ключ задан, та модель и работает. Без ключей бот понимает сообщения по правилам."""
+    if settings.gemini_api_key:
+        return GeminiParser(settings)
+    if settings.anthropic_api_key:
+        return ClaudeParser(settings)
+    return None
 
 
 @dataclass
@@ -56,33 +136,33 @@ class ParserStatus:
 class HybridParser:
     """Сначала правила. Если они разобрали короткий ответ целиком, AI не вызывается.
 
-    Иначе спрашиваем Claude и объединяем: понимание берём у него, а числа, которые он пропустил,
+    Иначе спрашиваем модель и объединяем: понимание берём у неё, а числа, которые она пропустила,
     и признаки атаки добавляем из правил. Любая ошибка API означает ответ правил, а не молчание.
     """
 
     rules: RuleParser
-    claude: ClaudeParser | None = None
+    ai: GeminiParser | ClaudeParser | None = None
     status: ParserStatus = field(default_factory=ParserStatus)
     _broken_until: float = 0.0
     _streak: int = 0
 
     def __post_init__(self) -> None:
-        self.status.mode = "claude+rules" if self.claude else "rules"
+        self.status.mode = f"{self.ai.name}+rules" if self.ai else "rules"
 
     def parse(self, text: str, ctx: Context) -> Parsed:
         ruled = self.rules.parse(text, ctx)
-        if self.claude is None or ruled.sure or time.monotonic() < self._broken_until:
+        if self.ai is None or ruled.sure or time.monotonic() < self._broken_until:
             return ruled
         started = time.monotonic()
         try:
-            smart = self.claude.parse(text, ctx)
+            smart = self.ai.parse(text, ctx)
             self._streak = 0
             self.status.last_error = ""
         except Exception as exc:  # сеть, лимиты, неверный ключ, некорректный JSON
             self.status.failures += 1
             self._streak += 1
             self.status.last_error = f"{type(exc).__name__}: {str(exc)[:200]}"
-            log.warning("Claude недоступен, работаю на правилах: %s", self.status.last_error)
+            log.warning("AI недоступен, работаю на правилах: %s", self.status.last_error)
             if self._streak >= 3:
                 self._broken_until = time.monotonic() + 60  # не заставляем клиентов ждать таймаут на каждом сообщении
                 self._streak = 0

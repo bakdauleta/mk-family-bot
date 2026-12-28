@@ -14,7 +14,7 @@ from pathlib import Path
 
 _tmp = tempfile.mkdtemp(prefix="mk-tests-")
 os.environ["DATABASE_URL"] = os.environ.get("TEST_DATABASE_URL", f"sqlite:///{_tmp}/test.db")
-os.environ.update(ANTHROPIC_API_KEY="", OPERATOR_TOKEN="test-operator-token", TWILIO_AUTH_TOKEN="test-twilio-token",
+os.environ.update(ANTHROPIC_API_KEY="", GEMINI_API_KEY="", OPERATOR_TOKEN="test-operator-token", TWILIO_AUTH_TOKEN="test-twilio-token",
                   PUBLIC_BASE_URL="https://bot.example", RATE_LIMIT_PER_MINUTE="100000", TWILIO_ACCOUNT_SID="", TWILIO_WHATSAPP_FROM="")
 
 import openpyxl  # noqa: E402

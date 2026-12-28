@@ -29,7 +29,7 @@ uvicorn app.main:app --port 8000
 
 Откройте http://localhost:8000. Меню импортируется при первом запуске. Для страницы оператора http://localhost:8000/operator задайте `OPERATOR_TOKEN` в `.env`.
 
-Без `ANTHROPIC_API_KEY` бот работает на запасном парсере правил: этого хватает для проверки, но живую речь он понимает хуже.
+Без ключа AI (`GEMINI_API_KEY` или `ANTHROPIC_API_KEY`) бот работает на запасном парсере правил: этого хватает для проверки, но живую речь он понимает хуже.
 
 ## Запуск на Railway
 
@@ -37,12 +37,13 @@ uvicorn app.main:app --port 8000
 2. В том же проекте добавьте базу: **New → Database → PostgreSQL**.
 3. В сервисе бота откройте **Variables** и заполните переменные из таблицы ниже.
 4. **Settings → Networking → Generate Domain**. Полученный адрес впишите в `PUBLIC_BASE_URL`.
-5. Откройте `<адрес>/health`. Должно быть `"ok": true`, `"menu_items": 763`, `"mode": "claude+rules"`.
+5. Откройте `<адрес>/health`. Должно быть `"ok": true`, `"menu_items": 763`, `"mode": "gemini+rules"`.
 
 | Переменная | Значение |
 |---|---|
 | `DATABASE_URL` | `${{Postgres.DATABASE_URL}}` |
-| `ANTHROPIC_API_KEY` | ключ из Claude Console |
+| `GEMINI_API_KEY` | ключ из [Google AI Studio](https://aistudio.google.com/apikey), есть бесплатный тариф. Аккаунт только с 18 лет |
+| `ANTHROPIC_API_KEY` | вместо Gemini: ключ из Claude Console, платный |
 | `PUBLIC_BASE_URL` | адрес сервиса с `https://`, без слэша в конце |
 | `OPERATOR_TOKEN` | длинный пароль для `/operator` |
 | `D360_API_KEY` | ключ песочницы 360dialog, если WhatsApp идёт через неё |
@@ -93,7 +94,7 @@ uvicorn app.main:app --port 8000
 ```bash
 python -m pytest                          # все тесты, около минуты
 python -m scripts.eval_parser             # точность парсера правил
-python -m scripts.eval_parser --claude    # точность Claude, нужен ключ
+python -m scripts.eval_parser --ai        # точность вместе с AI, нужен ключ
 ```
 
 Тесты не требуют ключей и сети. Каждый ответ бота автоматически сверяется с исходным Excel: название блюда, цена, сумма. 20 обязательных проверок из ТЗ лежат в начале `tests/test_scenarios.py`.
@@ -104,7 +105,7 @@ python -m scripts.eval_parser --claude    # точность Claude, нужен 
 
 ```
 WhatsApp / веб-чат
-  → parser/      текст → параметры (Claude Haiku 5.5, запасной парсер правил)
+  → parser/      текст → параметры (Gemini или Claude, запасной парсер правил)
   → dialog/      контекст и один ход разговора, фразы RU/KZ
   → menu, recommend, schedule, delivery    поиск, наборы, часы, доставка
   → service      корзины, сообщения и заказы в базе
@@ -115,7 +116,7 @@ WhatsApp / веб-чат
 
 ## Сторонние компоненты и AI
 
-- **В самом боте:** Claude API (модель Claude Haiku 5.5) переводит сообщение клиента в параметры. Если ключа нет или API недоступен, работает парсер правил.
+- **В самом боте:** Gemini API (модели Gemini Flash-Lite) переводит сообщение клиента в параметры. Вместо него можно подключить Claude API. Если ключа нет или API недоступен, работает парсер правил.
 - **При разработке:** код, тесты, тексты и презентация подготовлены с помощью AI-ассистента Claude (Anthropic).
 - **Библиотеки:** FastAPI, Uvicorn, SQLAlchemy, Psycopg, Pydantic, httpx, openpyxl, RapidFuzz, Snowball Stemmer, Twilio SDK, Anthropic SDK, Pytest.
 - **Сервисы:** Railway (сервер и PostgreSQL), GitHub Actions (проверка тестов), 360dialog, Meta Cloud API или Twilio (WhatsApp).

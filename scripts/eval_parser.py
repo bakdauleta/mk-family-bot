@@ -1,7 +1,9 @@
 """Точность понимания в процентах.
 
 python -m scripts.eval_parser            парсер правил
-python -m scripts.eval_parser --claude   ещё и Claude (нужен ANTHROPIC_API_KEY, запросы платные, около цента за прогон)
+python -m scripts.eval_parser --ai       ещё и AI: Gemini или Claude, смотря какой ключ задан
+
+На бесплатном тарифе Gemini около 15 запросов в минуту, поэтому прогон с AI идёт медленно и тратит дневной лимит.
 """
 from __future__ import annotations
 
@@ -13,7 +15,7 @@ from app.config import get_settings
 from app.db import Base, engine, session_scope
 from app.importer import import_menu
 from app.menu import Catalog
-from app.parser.llm import ClaudeParser, HybridParser, merge
+from app.parser.llm import HybridParser, make_ai, merge
 from app.parser.rules import RuleParser
 from app.parser.schema import Context
 from tests.parser_cases import CASES, check
@@ -51,13 +53,19 @@ def main() -> None:
     with session_scope() as s:
         rules = RuleParser(Catalog.load(s))
     run("Правила", rules.parse, 1)
-    if "--claude" in sys.argv:
-        if not settings.anthropic_api_key:
-            sys.exit("Задайте ANTHROPIC_API_KEY в .env")
-        claude = ClaudeParser(settings)
-        run(f"{settings.anthropic_model} сам по себе", claude.parse, 4)
-        run("Связка, как в боте", lambda t, c: merge(claude.parse(t, c), rules.parse(t, c), c), 4)
-        hybrid = HybridParser(rules, claude)
+    if "--ai" in sys.argv:
+        ai = make_ai(settings)
+        if ai is None:
+            sys.exit("Задайте GEMINI_API_KEY или ANTHROPIC_API_KEY в .env")
+        slow = ai.name == "gemini"  # бесплатный тариф: не чаще 15 запросов в минуту
+
+        def both(text, ctx):
+            if slow:
+                time.sleep(4.2)
+            return merge(ai.parse(text, ctx), rules.parse(text, ctx), ctx)
+
+        run(f"{ai.name} и правила вместе, как в боте", both, 1 if slow else 4)
+        hybrid = HybridParser(rules, ai)
         skipped = sum(1 for t, pend, _ in CASES if rules.parse(t, context(pend)).sure)
         print(f"\nБез обращения к AI разбирается {skipped} из {len(CASES)} фраз. Режим: {hybrid.status.mode}")
 

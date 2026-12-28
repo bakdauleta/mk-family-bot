@@ -16,6 +16,8 @@ class Settings(BaseSettings):
     menu_xlsx: str = str(ROOT / "data" / "MK_Family_menu_database.xlsx")
 
     # AI-парсер. Без ключа бот работает на запасном парсере правил.
+    gemini_api_key: str = ""
+    gemini_model: str = "gemini-3.5-flash-lite,gemini-3.1-flash-lite"  # вторая работает, если у первой кончился лимит
     anthropic_api_key: str = ""
     anthropic_model: str = "claude-haiku-5-5"
     llm_timeout_sec: float = 8.0

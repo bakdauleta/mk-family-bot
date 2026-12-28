@@ -21,7 +21,7 @@ from .dialog.texts import tr
 from .importer import import_menu
 from .menu import Catalog
 from .models import Cart, CartItem, Conversation, Message, Order, OrderItem, Restaurant
-from .parser.llm import ClaudeParser, HybridParser
+from .parser.llm import HybridParser, make_ai
 from .parser.rules import RuleParser
 from .parser.schema import Context
 from .recommend import Recommender
@@ -44,7 +44,7 @@ class Reply:
 
 
 class BotService:
-    def __init__(self, settings: Settings | None = None, claude: ClaudeParser | None = None):
+    def __init__(self, settings: Settings | None = None):
         self.settings = settings or get_settings()
         create_tables()
         with session_scope() as s:
@@ -56,9 +56,7 @@ class BotService:
         self.delivery = Delivery(self.catalog)
         self.recommender = Recommender(self.catalog, self.schedule)
         self.dialog = Dialog(self.catalog, self.schedule, self.delivery, self.recommender)
-        if claude is None and self.settings.anthropic_api_key:
-            claude = ClaudeParser(self.settings)
-        self.parser = HybridParser(RuleParser(self.catalog), claude)
+        self.parser = HybridParser(RuleParser(self.catalog), make_ai(self.settings))
         self._locks: dict[str, threading.Lock] = defaultdict(threading.Lock)
         self._hits: dict[str, deque] = defaultdict(deque)
         self._guard = threading.Lock()
