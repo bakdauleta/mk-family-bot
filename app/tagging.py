@@ -4,6 +4,7 @@
 - base: так написано в исходной базе (например, spicy = «да»);
 - name / composition: прямо видно из названия или состава;
 - description: написано в описании блюда с сайта (бывают ошибки, поэтому расхождение с названием отмечаем тегом unclear);
+- part: у комбо так помечено блюдо, которое в него входит;
 - category: следует из раздела меню;
 - weight: оценка по весу порции;
 - recipe: так блюдо обычно готовят. Такой тег используется ТОЛЬКО для осторожного исключения
@@ -16,7 +17,7 @@ import re
 from .text import norm, replace_number_words
 
 PROTEIN = {
-    "chicken": r"\bкур|чикен|цыпл|товук|тавук|наггетс",
+    "chicken": r"\bкур(?!дюк|аг|кум|орт)|чикен|цыпл|товук|тавук|наггетс",
     "beef": r"говя|телят|\bбиф|бифштекс|бефстроган|ростбиф",
     "lamb": r"баран|ягнен|ягнят",
     "horse": r"конин|\bказы\b|\bтай (кабырга|куырдак)",
@@ -30,24 +31,27 @@ BASE_PROTEIN = {"курица": "chicken", "говядина": "beef", "бара
 SPICY_NAME = r"\bостр|спайси|\bчили|кимчи|аччик|халапен"
 SPICY_RECIPE = r"том ям|токпокки|яннем|карри|вулкан|\bлава|пеп+ерон|адана|аджик|суджук|васаби"
 DAIRY_NAME = (r"сыр|сливоч|молок|молоч|моцар|страчат|\bчиз|сметан|айран|кумыс|кымыз|шубат|крим|крем|пармез|фета|курт\b|"
-              r"балкаймак|иримшик")
+              r"балкаймак|иримшик|йогурт|творо[гж]|брынз|кефир|чеддер|\bгауд|маскарпон|рикот|каймак|сулугун|морож")
 DAIRY_RECIPE = (r"пицц|хачапур|альфредо|карбонар|лазан|латте|капучино|\bраф\b|милкшейк|коктейль|чизкейк|торт|пирожн|"
                 r"филадельф|цезар|греческ|панкейк|вафл|блин|\bкаша|круассан|омлет|пудинг|рулет$|менемен|мыхлама|"
                 r"чилбыр|пюре|болоньез|фетучин|равиол|паста|фрикасе|гратен|искандер|али назик|манты|шоколад|"
                 r"сырник|макарун|малага|ягодный рай|бургер|завтрак|морож|смузи|сутли|бенедикт|бейти|кесадиль|"
                 r"борщ|пельмен|бефстроган|клаб|мохито шейк|десерт")
-NUTS_NAME = r"арахис|орех|фисташ|миндал|кешью"
-NUTS_RECIPE = r"пахлав|дубайск|макарун|сникерс|жент|гранол|халв|шобиет|ангел|angel"
+NUTS_NAME = r"арахис|орех|фисташ|миндал|кешью|фундук|пекан|марципан"
+NUTS_RECIPE = r"пахлав|дубайск|макарун|сникерс|жент|гранол|халв|шобиет|ангел|angel|\bпесто|нутелл|пралин|грильяж"
 EGG_RECIPE = r"омлет|яичн|яйц|глазунь|скрэмбл|сырник|блин|панкейк|вафл|менемен|шакшук|пашот|бенедикт|торт|пирожн|чизкейк|круассан"
 GLUTEN_RECIPE = (r"хлеб|лепеш|\bнан\b|багет|чиабат|тост|гренк|пицц|пиде|паст|лагман|лапш|сомян|манты|самса|чебурек|"
                  r"бургер|сэндвич|круассан|дурум|донер|ролл\b|шницел|наггетс|рамен|удон|блин|вафл|панкейк|сырник|"
                  r"торт|пирожн|чизкейк|пахлав|борек|симит|хачапур|кутаб|чуду|бешбармак|кеспе|чучвар|тушпар|пельмен|"
+                 r"лаваш|булоч|булк|тортиль|сухар|печень|булгур|\bтест[оаеу]|тестом|пшени|штрудел|бисквит|"
                  r"баурсак|баурсак|бауырсак|фетучин|лазан|равиол|спагет|кесадиль|борщ|стрипс|панировк|нарын|угра")
 PORK_RISK = r"колбас|пеп+ерон|бекон|ветчин|франкфурт|баварск|сосис|суджук"
 MEAT_RISK = (r"мяс|кебаб|шашлык|бургер|донер|дурум|кофте|кефте|котлет|тефтел|митбол|люля|фарш|стейк|\bет\b|кабырга|куырдак|"
              r"бешбармак|плов|пилав|лагман|долма|манты|самса|чебурек|шурпа|шорпа|сорпа|кеспе|нарын|мастава|мошава|"
              r"чучвар|тушпар|борщ|рамен|болоньез|пельмен|гуляш|каурма|казан|мангал|антрекот|вырезк|медальон|рулет кебаб|"
              r"изгара|гювеч|искандер|якитори|шницел|стрипс|бифштекс|англ|америк|баварск|деревенск")
+# В описаниях слово «плов» или «шашлык» часто просто для красоты («спутник шашлыка»), поэтому здесь только прямые признаки мяса.
+MEAT_DESC = r"(?<!к )мясн|(?<!к )\bмяс[оа]|фарш|котлет|тефтел|кефте|колбас|бекон|ветчин|суджук|пеп+ерон"
 VEG_NAME = r"овощ|гриб|шампин|тыкв|маргарит|\bсыр|\bрис\b|картоф|булгур|чечевиц|баклаж|свекл|хумус|авокадо|греческ|ачичук|" \
            r"зелень|зелен|каша|брокколи|томат|сырник|блины с ягод|вафл|панкейк|круассан с (ягод|шокол|миндал|сыр)|гранол|асаи"
 
@@ -66,6 +70,31 @@ DRINK_CAT = r"напитк|лимонад|авторский чай"
 DRINK_NAME = r"^латте|^лимонад|^айс ти|^чай\b|^капучино|^американо|^раф\b"
 BREAD_NAME = r"^(узбекская )?лепешка|^нан дастархан|^таба нан|^хлебн|^хлеб |^симит|ата нан$|^баурсаки$|^багет|^чиабатт|^тост американ|^гренки к супу"
 SIDE_NAME = r"^рис$|^рис паровой|^рис с овощами|^картофель фри|^картофельн|^булгур|^овощи"
+
+
+# Слова, по которым видно, что продукт прямо назван в меню. По ним бот отвечает на «там есть орехи?» и показывает само слово.
+NAMED = {
+    **PROTEIN, "dairy": DAIRY_NAME, "nuts": NUTS_NAME,
+    "egg": r"яйц|яиц|яичн|омлет|глазунь|пашот|скр[эе]мбл",
+    "gluten": r"глютен|пшени|\bмук[аеиоу]|лапш|хлеб|лепеш|лаваш|булоч|булк|\bтест[оаеу]|сухар|гренк|панировк|\bпаст[аыуе]\b|багет|круассан|тортиль|бисквит",
+    "pork": r"свинин|свиной|бекон",
+    "meat": "|".join(PROTEIN[p] for p in ("chicken", "beef", "lamb", "horse")) + r"|(?<!к )мясн|\bмяс[оа]|фарш|колбас|суджук|пеп+ерон",
+}
+
+
+def own_words(text: str) -> str:
+    """Убирает из описания то, с чем блюдо советуют есть: «гарнир к мясу и рыбе» не значит, что внутри рыба."""
+    food = r"(?:мяс|рыб|птиц|шашлык|плов|кебаб)\w*"
+    return re.sub(rf"(?i)\bк\s+{food}(?:(?:,|\s+и|\s+или)\s*{food})*", " ", text)
+
+
+def mentions(key: str, *texts: str | None) -> list[str]:
+    """Слова из названия, состава или описания, в которых прямо назван продукт: ["фисташковой", "грецкий орех"]."""
+    found: dict[str, None] = {}
+    for word in re.findall(r"[^\W\d_]+(?:-[^\W\d_]+)*", own_words(" ".join(t for t in texts if t))):
+        if _has(NAMED[key], norm(word)):
+            found.setdefault(word.lower())
+    return list(found)[:4]
 
 
 def _has(pattern: str, text: str) -> bool:
@@ -122,15 +151,15 @@ def serves_of(role: str, name: str, composition: str | None, weight: float | Non
 
 def compute_tags(*, restaurant: str, category: str, name: str, composition: str | None, spicy: str | None,
                  protein: str | None, weight: float | None, spiciness: str | None = None,
-                 description: str | None = None) -> dict[str, str]:
-    """Возвращает {тег: источник}."""
+                 spiciness_note: str | None = None, description: str | None = None, foreign: bool = False) -> dict[str, str]:
+    """Возвращает {тег: источник}. foreign: описание скопировано от другого блюда."""
     tags: dict[str, str] = {}
 
     def add(tag: str, source: str) -> None:
         tags.setdefault(tag, source)
 
     n, comp, cat = norm(name), norm(composition or ""), norm(category)
-    desc = norm(description or "")
+    desc = norm(own_words(description or ""))
     full = f"{n} | {comp}"
     role = role_of(category, name)
     add(f"role:{role}", "category")
@@ -148,6 +177,10 @@ def compute_tags(*, restaurant: str, category: str, name: str, composition: str 
         pass
     elif mark == "неострое":
         add("mild", "base")
+        if "острым перцем" in (spiciness_note or ""):
+            add("pepper_side", "base")  # само блюдо неострое, но рядом кладут острый перец
+        elif "пикантн" in (spiciness_note or ""):
+            add("piquant", "base")
     elif _has(SPICY_RECIPE, full):
         add("maybe_spicy", "recipe")
 
@@ -159,7 +192,7 @@ def compute_tags(*, restaurant: str, category: str, name: str, composition: str 
                 add(tag, "composition")
         named_meat = {t for t in PROTEIN if t in tags}
         in_desc = {t for t, pattern in PROTEIN.items() if desc and _has(pattern, desc)}
-        if named_meat and in_desc and not named_meat & in_desc:
+        if foreign or named_meat and in_desc and not named_meat & in_desc:
             add("unclear", "description")
         for tag in in_desc:
             add(tag, "description")
@@ -171,24 +204,27 @@ def compute_tags(*, restaurant: str, category: str, name: str, composition: str 
             add(tag, "composition")
         elif desc and _has(named, desc):
             add(tag, "description")
-        elif _has(recipe, f"{full} | {desc}"):
+        elif _has(recipe, full if role == "drink" else f"{full} | {desc}"):
             add(f"maybe_{tag}", "recipe")
-    full = f"{full} | {desc}"
-    if _has(EGG_RECIPE, full):
+    # Описания напитков полны чужих блюд («айран — лучший спутник плова»), поэтому там верим только названию.
+    wide = full if role == "drink" else f"{full} | {desc}"
+    if _has(EGG_RECIPE, wide):
         add("maybe_egg", "recipe")
-    if _has(GLUTEN_RECIPE, full):
+    if _has(GLUTEN_RECIPE, wide):
         add("maybe_gluten", "recipe")
-    if _has(PORK_RISK, full):
+    if _has(PORK_RISK, wide):
         add("maybe_pork", "recipe")
 
     has_animal = any(t in tags for t in PROTEIN)
     if role in ("drink", "dessert", "bread", "sauce"):
         pass
-    elif has_animal or _has(MEAT_RISK, full):
+    elif has_animal or _has(MEAT_RISK, full) or _has(MEAT_DESC, desc):
         add("maybe_meat", "recipe")
     elif _has(VEG_NAME, n):
         add("veg", "name")
     # Мясо есть, но какое — не написано («плов», «манты»). Тому, кто не ест говядину, такое сами не предлагаем.
+    if "unclear" in tags:
+        add("unknown_meat", "description")
     if role not in ("drink", "dessert", "bread", "sauce"):
         parts = [x for x in re.split(r"[,;+]", (composition or "").lower()) if x.strip()] if role == "combo" and composition else [name]
         if any(_has(MEAT_RISK, norm(x)) and not any(_has(pat, norm(x)) for pat in PROTEIN.values()) for x in parts) and \

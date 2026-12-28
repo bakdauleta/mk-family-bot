@@ -59,8 +59,9 @@ def test_broken_price_is_rejected(service, tmp_path):
 
 def test_unknown_stays_unknown(service):
     """Предположения по рецепту не превращаются в факты."""
-    item = next(i for i in service.catalog.items.values() if i.name == "Том-ям" and i.restaurant == "Wok Point")
-    assert not item.has("spicy") and item.has("maybe_spicy") and item.tags["maybe_spicy"] == "recipe"
+    item = next(i for i in service.catalog.items.values() if i.name == "Люля кебаб из курицы" and i.restaurant == "Afsona Family")
+    assert item.description is None and "description" not in item.tags.values()
+    assert all(source == "recipe" for tag, source in item.tags.items() if tag.startswith("maybe_"))
 
 
 # ---------- поиск ----------

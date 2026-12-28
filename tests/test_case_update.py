@@ -69,15 +69,16 @@ def test_restaurant_choice_is_explained(chat):
 # ==================== новая база ====================
 @pytest.fixture
 def new_file(tmp_path):
-    """Старый файл с тремя новыми колонками, заполненными для нескольких блюд."""
+    """Файл, где новые колонки заполнены по-своему: проверяем, что бот берёт их из файла."""
     wb = openpyxl.load_workbook(XLSX)
     ws = wb["menu"]
-    start = ws.max_column + 1
+    start = [c.value for c in ws[1]].index("spiciness") + 1
     for k, name in enumerate(NEW_COLUMNS):
         ws.cell(1, start + k, name)
     for row in range(2, ws.max_row + 1):
         name = str(ws.cell(row, 4).value)
         hot = "кимчи" in name.lower()
+        ws.cell(row, 11, "да" if hot else None)
         ws.cell(row, start, "острое" if hot else "неострое")
         ws.cell(row, start + 1, "кимчи в названии" if hot else None)
         ws.cell(row, start + 2, "Рис, говядина, морковь, лук" if name.startswith("Плов чайханский") else None)
@@ -109,6 +110,41 @@ def test_description_conflict_goes_to_operator():
     assert nuts["nuts"] == nuts["dairy"] == "description"
 
 
+def test_real_marks_match_the_file(service, excel):
+    items = service.catalog.items
+    assert sum(i.has("spicy") for i in items.values()) == 46 and sum(i.has("mild") for i in items.values()) == 717
+    for row in excel.values():
+        assert items[row["id"]].has("spicy") == (row["spiciness"] == "острое"), row["name"]
+        assert items[row["id"]].description == (row["description"].strip() if row["description"] else None)
+
+
+def test_foreign_descriptions_are_marked(service):
+    """В базе две ошибки, о которых предупредили организаторы: описание не от того блюда."""
+    unclear = {i.title for i in service.catalog.items.values() if i.has("unclear")}
+    assert {"Донер из курицы", "Фетучини кефте"} <= unclear and len(unclear) <= 6
+
+
+def test_unclear_dish_is_sent_to_operator(chat):
+    assert "расходятся" in chat("какой состав у донера из курицы?")
+    chat("донер из курицы")
+    chat.finish()
+    assert any("«Донер из курицы» название и описание в меню расходятся" in line for line in chat.log)
+
+
+def test_old_file_still_works(tmp_path):
+    """Если файл без новых колонок, бот работает и не выдаёт блюда за неострые."""
+    tags = compute_tags(restaurant="Wok Point", category="Супы", name="Том-ям", composition=None, spicy=None, protein=None, weight=850)
+    assert tags["maybe_spicy"] == "recipe" and "mild" not in tags and "spicy" not in tags
+
+
+def test_pepper_on_the_side_is_mentioned(service, chat):
+    chat("тавук пирзала из Sarqyt, не острое")
+    from app.dialog.texts import order_comment
+
+    assert order_comment("ru", ["позвонить заранее"], ["spicy"]) == "позвонить заранее; без острого"
+    assert order_comment("ru", ["аллергия: без орехов"], ["nuts"]) == "аллергия: без орехов"
+
+
 def test_old_database_gets_new_columns(tmp_path, monkeypatch):
     """На сервере уже есть таблицы с заказами: новые колонки добавляются без пересоздания базы."""
     eng = create_engine(f"sqlite:///{tmp_path / 'old.db'}")
@@ -120,3 +156,73 @@ def test_old_database_gets_new_columns(tmp_path, monkeypatch):
     db.create_tables()
     db.create_tables()
     assert set(NEW_COLUMNS) <= {c["name"] for c in inspect(eng).get_columns("menu_items")}
+
+
+# ==================== ограничения и аллергии ====================
+def test_ingredient_question_is_not_an_order(chat):
+    text = chat("в чизкейке малина есть орехи?")
+    assert "ничего не сказано" in text and "Передал вопрос оператору" in text and not chat.last.cart
+
+
+def test_ingredient_is_quoted_from_the_menu(chat):
+    text = chat("есть ли орехи в пахлаве фисташковой?")
+    assert "да, орехи есть" in text and "фисташ" in text and "Передал" not in text
+
+
+def test_question_then_order(chat):
+    assert "ничего не сказано" in chat("в плове чайханском есть говядина?")
+    chat("беру")
+    assert chat.cart == {"AFSONA": {"Плов чайханский": 1}}
+
+
+def test_allergy_question_is_remembered(chat):
+    text = chat("у меня аллергия на молоко, можно мне фетучини альфредо?")
+    assert "молочное есть" in text and "пармезаном" in text and not chat.last.cart
+    chat("подбери", "на двоих")
+    lines, _ = chat.proposal()
+    bad = {i.title for i in chat.svc.catalog.items.values() if i.has("dairy", "maybe_dairy")}
+    assert not {n for _, n in lines} & bad and "гарантировать" in chat.last.text
+
+
+def test_dish_against_allergy_gets_a_warning(chat):
+    text = chat("донер из курицы, у меня аллергия на глютен")
+    assert "есть глютен" in text and "«лаваша»" in text and "гарантировать отсутствие аллергена я не могу" in text
+
+
+def test_allergy_after_order(chat):
+    chat("плов чайханский", "нет")
+    text = chat("у меня аллергия на баранину")
+    assert text.count("баранина") == 1 and "убери" in text
+
+
+def test_operator_sees_limits(chat):
+    from tests.test_scenarios import orders
+
+    chat("хани бата чикен, без острого, самовывоз")
+    order = orders(chat.finish())[0]
+    assert "без острого" in order.comment
+
+
+def test_ingredient_question_in_kazakh(chat):
+    text = chat("чизкейк малина ішінде жаңғақ бар ма?")
+    assert "жаңғақ туралы ештеңе айтылмаған" in text and "операторға" in text and not chat.last.cart
+
+
+@pytest.mark.parametrize("phrase", ["есть рыба?", "в сарките есть конина?", "есть ли у вас что-нибудь из баранины?"])
+def test_looking_for_food_is_not_an_ingredient_question(service, phrase):
+    from app.parser.schema import Context
+
+    assert not service.parser.rules.parse(phrase, Context()).ask
+
+
+def test_ai_question_never_fills_the_cart():
+    from app.parser.schema import Dish, Parsed
+
+    p = Parsed(lang="ru", intents=["order_dish"], dishes=[Dish(query="плов чайханский", qty=1)], ask=["beef"]).clean()
+    assert not p.dishes and p.topic_dish == "плов чайханский" and p.intents == ["question"] and p.topic == "composition"
+
+
+def test_combo_inherits_limits_from_its_dishes(service):
+    """В «Обеде» с пастой карбонара бекон не назван, но отдельная карбонара в этом ресторане с беконом."""
+    combo = next(i for i in service.catalog.items.values() if i.restaurant == "Traveler's Coffee" and i.name.startswith("Комбо №1"))
+    assert combo.tags["maybe_pork"] == "part"

@@ -17,6 +17,7 @@ from ..parser.rules import ORDINALS
 from ..parser.schema import AFSONA_ANY, Dish, Parsed, TimeRef
 from ..recommend import NOT_BY_DEFAULT, Prefs, Proposal, Recommender, allowed, unwanted
 from ..schedule import Schedule, round_up
+from ..tagging import mentions
 from ..text import money, norm, stem
 from . import texts
 from .state import Line, ProposalState, Section, State, Upsell
@@ -159,6 +160,8 @@ class _Turn:
                 return self.resume(soft=True)
         if p.has("question") and p.topic:
             changed = self._merge_checkout()
+            if p.ask and (p.exclude or p.allergy):  # «у меня аллергия на молоко, можно мне…?»: запоминаем и отвечаем
+                self._merge_prefs()
             if self._answer(p.topic):
                 return self.resume(soft=True)
             if changed and not p.dishes:
@@ -256,6 +259,11 @@ class _Turn:
         if slots:
             return self.next()
         if p.comment:
+            return self.next()
+        if p.has("accept") and not st.carts and not st.pending and len(st.last_items) == 1:  # «в плове есть говядина?» → «беру»
+            it = self.item(st.last_items[0])
+            p.dishes = [Dish(query=it.name, restaurant=it.restaurant)]
+            self._handle_dishes()
             return self.next()
         if p.has("accept", "confirm") and not st.carts and st.last_code and not st.pending:
             return self.say("already", code=st.last_code)
@@ -407,10 +415,10 @@ class _Turn:
         if p.budget:
             self.say("updated_budget", budget=money(st.budget_total or st.budget))
         if p.exclude:
-            bad = [x for ls in st.carts.values() for x in ls if not allowed(self.item(x.item_id), set(p.exclude))]
-            if bad:
-                ex = ", ".join(texts.EXCLUDE_NAMES[self.lang].get(e, e) for e in p.exclude)
-                self.say("bad_exclude", items=", ".join(self.item(x.item_id).title for x in bad), ex=ex)
+            items = [self.item(x.item_id) for ls in st.carts.values() for x in ls]
+            self._warn_excluded(items, p.exclude)
+            if any(not allowed(i, set(p.exclude)) for i in items):
+                self.say("bad_exclude")
         elif p.cuisines or p.restaurants or p.want or not (p.people or p.budget):
             st.replace_cart = True
             return self._propose()
@@ -543,7 +551,7 @@ class _Turn:
     def _notes(self, pr: ProposalState) -> None:
         ex = set(self.st.exclude)
         if self.st.allergy:
-            self.say("note_allergy")
+            self._note_allergy()
         elif "meat" in ex:
             self.say("note_veg")
         elif "spicy" in ex and not ex - {"spicy"}:
@@ -554,6 +562,8 @@ class _Turn:
             self.say("note_generic")
         if "pork" in ex:
             self.say("note_pork")
+        if "spicy" in ex and (side := [x for x in pr.lines if self.item(x.item_id).has("pepper_side")]):
+            self.say("note_pepper", items=", ".join(f"«{self.item(x.item_id).title}»" for x in side))
 
     @staticmethod
     def _signature(pr: ProposalState) -> str:
@@ -676,16 +686,42 @@ class _Turn:
         if added:
             self.say("added", items=self.names(added))
             st.last_items = [x.item_id for x in added]
+            self._warn_excluded([self.item(x.item_id) for x in added], st.exclude)
             self._warn_closed()
             if any(x.qty > 100 for x in added) and not st.warned_big:
                 st.warned_big = True
                 self.say("qty_big", qty=max(x.qty for x in added))
+        shown = [self.item(i) for s in st.sections for i in s.item_ids]
+        if p.dishes and shown and st.exclude and not any(allowed(i, set(st.exclude)) for i in shown):
+            names = texts.FOOD_NAMES[self.lang]
+            self.say("excl_all", what=", ".join(names[e] for e in st.exclude))
+            if st.allergy:
+                self._note_allergy()
         if self._snapshot() != before:
             self.cart_changed = True
             st.time_checked = False
             self._check_budget(before)
         if st.pending in ("proposal", "low_budget", "pref", "people") and (added or st.sections):
             st.pending = ""
+
+    def _note_allergy(self) -> None:
+        self.st.allergy_noted = True
+        self.say("note_allergy")
+
+    def _warn_excluded(self, items: list[Item], limits: list[str]) -> None:
+        """Клиент сам выбрал блюдо, которое не подходит под его же ограничения: предупреждаем, но не запрещаем."""
+        st, names = self.st, texts.FOOD_NAMES[self.lang]
+        for it in items:
+            for e in limits:
+                if e == "spicy":
+                    if it.has("spicy"):
+                        self.say("excl_spicy", item=it.title)
+                elif words := mentions(e, it.name, it.composition, it.description):
+                    self.say("excl_yes", item=it.title, what=names[e], words=quoted(words))
+                elif it.has(e, f"maybe_{e}"):
+                    self.say("excl_maybe", item=it.title, what=names[e])
+        if st.allergy and not st.allergy_noted:
+            self._note_allergy()
 
     def _warn_closed(self) -> None:
         st = self.st
@@ -948,7 +984,8 @@ class _Turn:
     def _ask_upsell(self) -> None:
         st, u = self.st, self.st.upsell
         it = self.item(u.item_id)
-        name = it.label if u.qty == 1 else f"{u.qty} × {it.label}"
+        name = it.label + (f", {tr(self.lang, 'spicy_mark')}" if it.has("spicy") else "")
+        name = name if u.qty == 1 else f"{u.qty} × {name}"
         price = it.price * u.qty
         if u.free_delivery and self._missing(u.restaurant):
             limit = max(st.budget_total, st.budget_ok)
@@ -1242,8 +1279,8 @@ class _Turn:
             info.append(tr(self.lang, "sum_delivery", zone=texts.ZONE[self.lang][st.zone], address=st.address))
         info.append(tr(self.lang, "sum_time", when=when(self.lang, datetime.fromisoformat(st.time_iso), self.now)))
         info.append(tr(self.lang, "sum_payment", payment=texts.PAYMENT[self.lang][st.payment]))
-        if st.comments:
-            info.append(tr(self.lang, "sum_comment", comment="; ".join(st.comments)))
+        if comment := texts.order_comment(self.lang, st.comments, st.exclude):
+            info.append(tr(self.lang, "sum_comment", comment=comment))
         info += [tr(self.lang, "unclear", item=i.title) for d in drafts for i, _ in d.lines if i.has("unclear")]
         blocks.append("\n".join(info))
         total = self.cart_total()
@@ -1344,6 +1381,34 @@ class _Turn:
             return False
         return True
 
+    def _answer_ask(self, items: list[Item]) -> bool:
+        """«Там есть орехи?»: показываем, что написано в меню, а чего не знаем, передаём оператору."""
+        st, names, about = self.st, texts.FOOD_NAMES[self.lang], texts.FOOD_ABOUT[self.lang]
+        rows, unsure, silent = [], False, False
+        for it in items:
+            label = it.title if len({i.restaurant for i in items}) == 1 else f"{it.title}, {it.restaurant}"
+            for key in self.p.ask:
+                if words := mentions(key, it.name, it.composition, it.description):
+                    rows.append(tr(self.lang, "ask_yes", item=label, what=names[key], words=quoted(words)))
+                    continue
+                often = it.has(key, f"maybe_{key}")
+                unsure, silent = True, silent or not often
+                rows.append(tr(self.lang, "ask_often" if often else "ask_no", item=label, what=names[key], about=about[key]))
+            if not (it.composition or it.description):
+                rows.append(tr(self.lang, "ask_nothing", item=label))
+            elif it.has("unclear"):
+                rows.append(tr(self.lang, "unclear", item=it.title))
+        self.out.append("\n".join(dict.fromkeys(rows)))
+        if silent:
+            self.say("ask_not_proof")
+        if not unsure and st.exclude:
+            self.say("ask_offer", ex=", ".join(texts.EXCLUDE_NAMES[self.lang][e] for e in st.exclude))
+        if unsure and (st.allergy or set(self.p.ask) & {"dairy", "nuts", "gluten", "egg"}):
+            self.needs_operator = True
+            self.say("ask_operator_web" if self.channel == "web" else "ask_operator")
+        st.last_items = [i.id for i in items]
+        return True
+
     def _answer_dish(self, topic: str) -> bool:
         p, st = self.p, self.st
         items = self._dish_items()
@@ -1362,6 +1427,8 @@ class _Turn:
                 st.sections, st.pending = [sec], "choice"
                 self.say("price_ask")
             return True
+        if topic == "composition" and p.ask:
+            return self._answer_ask(items[:4])
         rows = []
         unknown = {"composition": lambda i: not (i.composition or i.description), "spicy": lambda i: not i.has("spicy", "mild")}.get(topic)
         if p.topic_dish and len(items) > 2 and unknown and all(unknown(i) for i in items):
@@ -1371,15 +1438,15 @@ class _Turn:
         for it in items[:6]:
             if topic == "composition":
                 rows.append(tr(self.lang, "comp_known", item=it.title, comp=it.composition) if it.composition
-                            else tr(self.lang, "comp_described", item=it.title, comp=it.description.rstrip(". ")) if it.description
+                            else tr(self.lang, "comp_described", item=it.title, comp=shorten(it.description, 400 if len(items) < 3 else 130)) if it.description
                             else tr(self.lang, "comp_unknown", item=it.title))
                 if it.has("unclear"):
                     rows.append(tr(self.lang, "unclear", item=it.title))
             elif topic == "spicy":
                 key = "spicy_yes" if it.has("spicy") else "spicy_no" if it.has("mild") else "spicy_unknown"
                 rows.append(tr(self.lang, key, item=it.title))
-                if it.has("mild") and it.spicy_note and "остр" in it.spicy_note.lower():
-                    rows.append(tr(self.lang, "spicy_side", note=it.spicy_note.rstrip(". ")))
+                if it.has("pepper_side", "piquant"):
+                    rows.append(tr(self.lang, "spicy_side" if it.has("pepper_side") else "spicy_piquant"))
             else:
                 size = it.portion if it.portion and not it.size else it.size
                 rows.append(tr(self.lang, "portion_line", item=it.title, size=size) if size
@@ -1389,6 +1456,16 @@ class _Turn:
         self.out.append("\n".join(dict.fromkeys(rows)))
         st.last_items = [i.id for i in items[:6]]
         return True
+
+
+def quoted(words: list[str]) -> str:
+    return ", ".join(f"«{w}»" for w in words)
+
+
+def shorten(text: str, limit: int) -> str:
+    """Описание целиком, а длинное до конца последнего слова."""
+    text = " ".join(text.split()).rstrip(". !")
+    return text if len(text) <= limit else text[:limit].rsplit(" ", 1)[0].rstrip(" ,;:—-") + "…"
 
 
 class _Done(Exception):

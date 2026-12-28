@@ -69,6 +69,7 @@ class Parsed(BaseModel):
     options: list[int] = Field(default_factory=list)
     topic: str = ""
     topic_dish: str = ""
+    ask: list[str] = Field(default_factory=list)  # «там есть орехи?»: о каком продукте в блюде спрашивают
     comment: str = ""
     company: bool = False
     add_to: bool = False  # «добавь», «ещё»: дополнить текущий набор, а не начать новый
@@ -91,6 +92,14 @@ class Parsed(BaseModel):
         self.want = [c for c in dict.fromkeys(self.want) if c in WANTS]
         self.avoid = [a.strip()[:40] for a in dict.fromkeys(self.avoid) if len(a.strip()) > 2][:10]
         self.restaurants = [r for r in dict.fromkeys(self.restaurants) if r in RESTAURANTS or r == AFSONA_ANY]
+        self.ask = [c for c in dict.fromkeys(self.ask) if c in EXCLUDES and c != "spicy"]
+        if self.ask:  # вопрос о составе не должен попасть в корзину
+            self.topic = "composition"
+            if self.dishes and not self.topic_dish:
+                self.topic_dish = self.dishes[0].query
+            self.dishes = []
+            self.intents = [i for i in self.intents if i != "order_dish"]
+            self.add("question")
         self.topic = self.topic if self.topic in TOPICS else ""
         self.people = self.people if 0 < self.people <= 100_000 else 0
         self.budget = self.budget if 0 < self.budget <= 100_000_000 else 0

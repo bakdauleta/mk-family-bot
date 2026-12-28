@@ -17,6 +17,7 @@ from sqlalchemy.orm import Session
 from . import clock, tagging
 from .models import (Branch, CartItem, DeliveryRule, ImportLog, MenuItem, MenuTag, Restaurant)
 from .tagging import BASE_PROTEIN, compute_tags
+from .text import norm, stem
 
 MENU_COLUMNS = ["id", "restaurant", "category", "name", "price_kzt", "old_price_kzt", "portion", "weight_g",
                 "volume_ml", "composition", "spicy", "main_protein_auto", "source_url"]
@@ -54,7 +55,8 @@ def _s(value) -> str | None:
 
 def import_menu(session: Session, path: str, force: bool = False) -> ImportReport:
     # В отпечаток входят и правила тегов: поправили правила, теги пересчитаются при следующем запуске.
-    digest = hashlib.sha256(Path(path).read_bytes() + Path(tagging.__file__).read_bytes()).hexdigest()
+    rules = Path(tagging.__file__).read_bytes() + Path(__file__).read_bytes()
+    digest = hashlib.sha256(Path(path).read_bytes() + rules).hexdigest()
     last = session.scalar(select(ImportLog).order_by(ImportLog.id.desc()).limit(1))
     have = session.scalar(select(func.count()).select_from(MenuItem)) or 0
     if not force and last and last.file_hash == digest and have == last.items:
@@ -106,12 +108,19 @@ def import_menu(session: Session, path: str, force: bool = False) -> ImportRepor
             session.add(MenuItem(id=item_id, **data))
     session.flush()
 
+    foreign = foreign_descriptions(menu)
+    all_tags: dict[str, dict[str, str]] = {}
     for row in menu:
         item_id, name = _s(row["id"]), _s(row["name"])
-        tags = compute_tags(restaurant=_s(row["restaurant"]), category=_s(row["category"]), name=name,
-                            composition=_s(row["composition"]), spicy=_s(row["spicy"]),
-                            protein=_s(row["main_protein_auto"]), weight=row["weight_g"],
-                            spiciness=_s(row.get("spiciness")), description=_s(row.get("description")))
+        all_tags[item_id] = compute_tags(
+            restaurant=_s(row["restaurant"]), category=_s(row["category"]), name=name, composition=_s(row["composition"]),
+            spicy=_s(row["spicy"]), protein=_s(row["main_protein_auto"]), weight=row["weight_g"],
+            spiciness=_s(row.get("spiciness")), spiciness_note=_s(row.get("spiciness_note")),
+            description=_s(row.get("description")), foreign=item_id in foreign)
+    tags_from_parts(menu, all_tags)
+    for row in menu:
+        item_id, name = _s(row["id"]), _s(row["name"])
+        tags = all_tags[item_id]
         for tag, source in tags.items():
             session.add(MenuTag(item_id=item_id, tag=tag, source=source))
         ours = {t for t in tags if t in BASE_PROTEIN.values()}
@@ -125,6 +134,44 @@ def import_menu(session: Session, path: str, force: bool = False) -> ImportRepor
     report.restaurants = len({_s(r["name"]) for r in rests})
     session.flush()
     return report
+
+
+LIMITS = ("dairy", "nuts", "egg", "gluten", "pork", "fish", "seafood", "chicken", "beef", "lamb", "horse")
+
+
+def tags_from_parts(menu: list[dict], all_tags: dict[str, dict[str, str]]) -> None:
+    """У комбо нет описания. Если дурум из набора продаётся отдельно и в нём сливочный соус, набор тоже «возможно, с молочным»."""
+    singles: dict[str, list[tuple[set[str], str]]] = {}
+    for r in menu:
+        if not _s(r["composition"]):
+            singles.setdefault(r["restaurant"], []).append(({stem(t) for t in norm(r["name"]).split()}, _s(r["id"])))
+    for r in menu:
+        for part in (_s(r["composition"]) or "").split(","):
+            words = {stem(t) for t in norm(part.split("×")[0]).split() if len(t) > 2 and not t.isdigit()}
+            hits = [(len(name), item_id) for name, item_id in singles.get(r["restaurant"], []) if words and words <= name]
+            if hits:
+                source, own = all_tags[min(hits)[1]], all_tags[_s(r["id"])]
+                for tag in LIMITS:
+                    if (tag in source or f"maybe_{tag}" in source) and tag not in own:
+                        own.setdefault(f"maybe_{tag}", "part")
+
+
+def foreign_descriptions(menu: list[dict]) -> set[str]:
+    """Блюда, которым на сайте поставили описание другого блюда («Фетучини кефте» с описанием «Альфредо»).
+
+    Признак: в одном ресторане описание повторяется, все слова названия одного блюда в нём есть, а второго нет.
+    """
+    groups: dict[tuple, list[dict]] = {}
+    for r in menu:
+        if _s(r.get("description")):
+            groups.setdefault((r["restaurant"], norm(r["description"])), []).append(r)
+    out: set[str] = set()
+    for (_, text), rows in groups.items():
+        words = {stem(t) for t in text.split()}
+        full = [r["id"] for r in rows if all(stem(t) in words for t in norm(r["name"]).split() if len(t) > 2)]
+        if full and len(full) < len(rows):
+            out |= {_s(r["id"]) for r in rows if r["id"] not in full}
+    return out
 
 
 def _validate(menu: list[dict], rests: list[dict]) -> None:

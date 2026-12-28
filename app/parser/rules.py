@@ -226,6 +226,7 @@ class RuleParser:
             p.comment = raw.strip(" .,!") if m.start() < 3 else raw[max(0, m.start() - 1):].strip(" .,!")
             p.comment = re.sub(r"(?i)^(и|а|ещё|еще|да|мне)\s+", "", p.comment)
             t = t[: m.start()] + " "
+        t = self._ask(t, p)
         t = self._topics(t, p)
         t = self._simple_intents(t, plain, p, ctx)
         t = self._restaurants(t, raw, p)
@@ -237,6 +238,7 @@ class RuleParser:
         self._options(t, plain, p, ctx)
         leftover = self._dishes(t, plain, p, ctx)
         self._finish(plain, leftover, p, ctx)
+        self._ask_with_limits(raw, plain, p)
         return p.clean()
 
     # ---------- язык ----------
@@ -254,6 +256,35 @@ class RuleParser:
         return "kk" if kz > ru else "ru"
 
     # ---------- вопросы и простые намерения ----------
+    def _ask(self, t: str, p: Parsed) -> str:
+        """«В плове есть говядина?», «там есть орехи?»: вопрос о составе, а не заказ и не пожелание."""
+        have = r"(?:есть|бар|содерж\w*|кладут|кладете|добавля\w+|входит|идет|идут)"
+        inside = (r"\b(?:в|во)\s+(?!меню\b|наличии\b)\w|\b(?:там|внутри|содерж\w*|кладут|кладете|добавля\w+)\b|ишинде|курамында|"
+                  r"\w{3,}[тд][ае]\b.*\bбар\b")
+        if not re.search(inside, t) or not ("?" in t or re.search(r"\bли\b|\bбар\s*м[ае]\b", t)):
+            return t
+        foods = rf"(?P<foods>(?:{_FOOD})(?:(?:\s*,\s*|\s+(?:и|или|жане|немесе)\s+)(?:{_FOOD}))*)"
+        m = (re.search(rf"\b{have}\s+(?:ли\s+)?(?:(?:там|тут|внутри|в\s+(?:нем|ней|них))\s+)?{foods}\b", t)
+             or re.search(rf"\b{foods}\s+(?:(?:там|тут|внутри|в\s+(?:нем|ней|них))\s+)?(?:ли\s+)?{have}(?:\s*м[ае])?\b", t))
+        keys = [k for k in _foods_in(m["foods"], tuple(FOODS)) if k != "spicy"] if m else []
+        if not keys:
+            return t
+        p.ask, p.topic = keys, "composition"
+        p.add("question")
+        return re.sub(r"\b(?:там|внутри|ишинде|курамында|в\s+(?:нем|ней|них))\b", " ", t[: m.start()] + " " + t[m.end():])
+
+    @staticmethod
+    def _ask_with_limits(raw: str, plain: str, p: Parsed) -> None:
+        """«У меня аллергия на молоко, можно мне фетучини?», «лагман без глютена?»: сначала отвечаем, а не продаём."""
+        limits = [e for e in p.exclude if e != "spicy"]
+        if p.ask and not p.topic_dish and p.restaurants:  # «в Sarqyt есть конина?» это поиск блюда, а не вопрос о составе
+            p.want += [k for k in p.ask if k in LIKABLE]
+            p.ask, p.topic = [], ""
+            p.intents = [i for i in p.intents if i != "question"]
+            p.add("recommend")
+        elif "?" in raw and p.dishes and limits and (p.allergy or re.search(r"\bбез\b", plain)):
+            p.ask = limits
+
     def _topics(self, t: str, p: Parsed) -> str:
         for topic, pattern in TOPIC_PATTERNS:
             m = re.search(pattern, t)

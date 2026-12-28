@@ -31,6 +31,7 @@ SYSTEM = f"""Ты модуль понимания сообщений для бо
 - payment: cash, card, kaspi. fulfilment: delivery или pickup («сам заберу», «өзім аламын»).
 - options: номера, если клиент выбирает из списка («1 и 4», «второй»), и в контексте options_count > 0.
 - Вопрос: intent "question" и topic. topic_dish: о каком блюде вопрос. «Плов есть?» это не вопрос, а желание заказать: dishes.
+- ask: о каком продукте в блюде спрашивает клиент («в плове есть говядина?», «там есть орехи?», «можно мне это при аллергии на молоко?»). Тогда topic "composition", блюдо в topic_dish, а не в dishes. «Есть рыба?» без блюда это не ask, а want.
 - «да», «беру», «иә», «жарайды»: accept. «нет», «не надо», «жоқ»: reject. «подтверждаю», «растаймын»: confirm и accept.
 - «дешевле», «арзанырақ»: cheaper. «другой вариант», «басқа»: other_option. «отмени всё»: clear. «позови человека»: operator.
 - «добавь», «ещё», «тағы»: add_to = true.
@@ -79,6 +80,8 @@ EXAMPLES: list[tuple[str, str, dict]] = [
     ("", "до скольки сарқыт работает", {"lang": "ru", "intents": ["question"], "topic": "hours", "restaurants": ["Sarqyt"]}),
     ("", "жеткізу тегін бе?", {"lang": "kk", "intents": ["question"], "topic": "delivery"}),
     ("proposal", "а кимчи бейс острый?", {"lang": "ru", "intents": ["question"], "topic": "spicy", "topic_dish": "кимчи бейс"}),
+    ("", "в плове чайханском есть говядина?", {"lang": "ru", "intents": ["question"], "topic": "composition", "topic_dish": "плов чайханский",
+                                               "ask": ["beef"]}),
     ("", "из чего у вас лагман гуйру", {"lang": "ru", "intents": ["question"], "topic": "composition", "topic_dish": "лагман гуйру"}),
     ("", "почём манты", {"lang": "ru", "intents": ["question"], "topic": "price", "topic_dish": "манты"}),
     ("people", "нас с женой двое плюс двое детей", {"lang": "ru", "intents": ["recommend"], "people": 4}),
@@ -134,5 +137,5 @@ def output_schema() -> dict:
         "payment": {"type": "string", "enum": ["", "cash", "card", "kaspi"]},
         "options": {"type": "array", "items": i},
         "topic": {"type": "string", "enum": list(TOPICS)},
-        "topic_dish": s, "comment": s, "company": b, "add_to": b,
+        "topic_dish": s, "ask": enum_list(EXCLUDES), "comment": s, "company": b, "add_to": b,
     })

@@ -81,6 +81,7 @@ class State(BaseModel):
     last_code: str = ""
     warned_closed: list[str] = Field(default_factory=list)
     warned_big: bool = False
+    allergy_noted: bool = False  # предупреждение про аллергию уже показали
     warned_multi: bool = False
     fails: int = 0
 

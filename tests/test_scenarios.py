@@ -67,7 +67,7 @@ def test_07_not_spicy(chat, service):
     lines, _ = chat.proposal()
     bad = {i.title for i in service.catalog.items.values() if i.has("spicy", "maybe_spicy")}
     assert not {n for _, n in lines} & bad
-    assert "острота в базе не указана" in chat.last.text
+    assert "отмечены в меню как неострые" in chat.last.text and "оператор это подтвердит" in chat.last.text
 
 
 def test_08_no_dairy(chat, service):
@@ -75,7 +75,7 @@ def test_08_no_dairy(chat, service):
     lines, _ = chat.proposal()
     bad = {i.title for i in service.catalog.items.values() if i.has("dairy", "maybe_dairy")}
     assert not {n for _, n in lines} & bad
-    assert "состав в базе указан только у комбо" in chat.last.text
+    assert "молочное указано в названии или описании" in chat.last.text and "оператор" in chat.last.text
 
 
 def test_09_500_for_three(chat):
@@ -395,18 +395,20 @@ def test_49_suburb_from_address(chat):
 
 
 # ==================== честность ====================
-def test_50_unknown_composition(chat):
+def test_50_composition_from_description(chat):
     text = chat("какой состав у плова чайханского?")
-    assert "не указан" in text
+    assert "бараниной" in text and "указаны не всегда" in text and "оператора" in text
+    assert "не указан" in chat("какой состав у люля кебаба из курицы?")
 
 
 def test_51_known_composition(chat):
     assert "дурум из курицы, фри, кола 0,5" in chat("из чего состоит обед с дурумом?")
 
 
-def test_52_unknown_spiciness(chat):
-    assert "не указана" in chat("том-ям чикен острый?")
-    assert "да, острое" in chat("а кимчи бейс острый?")
+def test_52_spiciness(chat):
+    assert "да, острое" in chat("том-ям чикен острый?")
+    assert "отмечено в меню как неострое" in chat("а плов чайханский острый?")
+    assert "подают его с острым перцем" in chat("тавук пирзала острая?")
 
 
 def test_53_halal(chat):

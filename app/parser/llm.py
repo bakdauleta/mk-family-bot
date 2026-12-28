@@ -193,6 +193,9 @@ def merge(smart: Parsed, ruled: Parsed, ctx: Context) -> Parsed:
         smart.address = ruled.address
     if ctx.options_count == 0:
         smart.options = []
+    smart.ask = smart.ask or ruled.ask
+    if smart.ask and not smart.topic_dish and not smart.dishes:
+        smart.topic_dish = ruled.topic_dish
     smart.exclude = list(dict.fromkeys(smart.exclude + ruled.exclude))
     if smart.topic and "question" not in smart.intents:
         smart.add("question")
