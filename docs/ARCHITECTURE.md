@@ -4,7 +4,7 @@
 
 ## Путь одного сообщения
 
-1. Канал принимает сообщение. Для WhatsApp проверяется подпись Meta, повтор того же сообщения отбрасывается.
+1. Канал принимает сообщение. Для WhatsApp проверяется отправитель (подпись или секрет в адресе), повтор того же сообщения отбрасывается.
 2. `BotService` берёт замок диалога: два быстрых сообщения одного клиента обрабатываются по очереди.
 3. Парсер переводит текст в `Parsed`: намерения, число гостей, бюджет, блюда, время и так далее.
 4. `Dialog` меняет состояние, вызывает ядро и собирает ответ из шаблонов и данных базы.
@@ -21,7 +21,7 @@
 | Cart Engine, Order Manager | `app/service.py` | Корзины, запись заказа, сверка суммы |
 | Delivery Engine | `app/delivery.py` | Пороги 7 000 и 15 000 ₸, курьер от 600 ₸ |
 | Scheduling Engine | `app/schedule.py` | Часы через полночь, минимум 60 минут |
-| WhatsApp Adapter | `app/channels/meta.py`, `whatsapp.py` | Meta Cloud API: подпись, кнопки, длинные сообщения. Twilio как запасной канал |
+| WhatsApp Adapter | `app/channels/` | Общий вход для трёх официальных каналов: 360dialog, Meta Cloud API, Twilio |
 | Admin Dashboard | `app/operator.py`, `static/operator.html` | Заказы, статусы, ответы клиенту |
 
 ## Почему бот не может соврать о цене
@@ -62,6 +62,7 @@
 | `POST /api/chat` | `{session_id, text}` → `{reply, cart, state, quick, order_code, lang, message_id}` |
 | `GET /api/chat/{session_id}/messages?after=ID` | История и новые сообщения оператора |
 | `GET /webhooks/meta`, `POST /webhooks/meta` | Проверка адреса и входящие от Meta Cloud API |
+| `POST /webhooks/360dialog/{secret}` | Входящие из песочницы 360dialog, секрет считается из ключа |
 | `POST /webhooks/whatsapp` | Запасной канал: входящие от Twilio, ответ в TwiML |
 | `GET /api/restaurants` | Рестораны, адреса, часы |
 | `GET /api/menu/search?q=&restaurant=` | Поиск по меню |

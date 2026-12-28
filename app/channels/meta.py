@@ -85,7 +85,7 @@ def _text_of(m: dict) -> str | None:
     return None if kind in ("reaction", "system", "ephemeral") else ""
 
 
-def incoming(settings: Settings, payload: dict) -> list[Incoming]:
+def incoming(payload: dict, phone_number_id: str = "") -> list[Incoming]:
     """Сообщения клиентов из уведомления Meta. Отчёты о доставке и чужие номера пропускаем."""
     found = []
     for entry in payload.get("entry") or []:
@@ -94,7 +94,7 @@ def incoming(settings: Settings, payload: dict) -> list[Incoming]:
             if change.get("field") != "messages" or not value.get("messages"):
                 continue
             number = str((value.get("metadata") or {}).get("phone_number_id") or "")
-            if settings.meta_phone_number_id and number != settings.meta_phone_number_id:
+            if phone_number_id and number != phone_number_id:
                 continue
             for m in value["messages"]:
                 text = _text_of(m)
@@ -107,8 +107,8 @@ def incoming(settings: Settings, payload: dict) -> list[Incoming]:
     return found
 
 
-def delivery(payload: dict) -> None:
-    """Отчёты о доставке. Meta может принять ответ, а потом не доставить его: причина приходит только здесь."""
+def delivery(payload: dict, status: dict = status) -> None:
+    """Отчёты о доставке. WhatsApp может принять ответ, а потом не доставить его: причина приходит только здесь."""
     for entry in payload.get("entry") or []:
         for change in entry.get("changes") or []:
             for st in (change.get("value") or {}).get("statuses") or []:

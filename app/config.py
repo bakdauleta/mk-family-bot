@@ -20,7 +20,12 @@ class Settings(BaseSettings):
     anthropic_model: str = "claude-haiku-5-5"
     llm_timeout_sec: float = 8.0
 
-    # WhatsApp через Meta Cloud API (основной канал)
+    # WhatsApp через песочницу 360dialog
+    d360_api_key: str = ""
+    d360_base_url: str = "https://waba-sandbox.360dialog.io"
+    railway_public_domain: str = ""  # Railway задаёт сам
+
+    # WhatsApp через Meta Cloud API
     meta_access_token: str = ""
     meta_phone_number_id: str = ""
     meta_waba_id: str = ""  # ID аккаунта для обмена сообщениями: по нему бот сам подписывается на сообщения

@@ -15,7 +15,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 
 from . import operator as ops
-from .channels import meta, whatsapp
+from .channels import d360, meta, whatsapp
 from .config import get_settings
 from .db import session_scope
 from .dialog.quick import quick_replies
@@ -31,7 +31,10 @@ STATIC = Path(__file__).parent / "static"
 async def lifespan(app: FastAPI):
     app.state.bot = BotService()
     log.info("Парсер: %s", app.state.bot.parser.status.mode)
-    meta.subscribe(get_settings())
+    if d360.ready(get_settings()):
+        d360.register(get_settings())
+    else:
+        meta.subscribe(get_settings())
     yield
 
 
@@ -91,14 +94,17 @@ def meta_verify(mode: str = Query("", alias="hub.mode"), token: str = Query("", 
     return Response(challenge, media_type="text/plain")
 
 
-def _answer_meta(svc: BotService, m: meta.Incoming) -> None:
+def _answer(svc: BotService, m: meta.Incoming, via_360: bool = False) -> None:
     try:
         r = svc.handle("whatsapp", m.contact, m.text, m.message_id)
         text, quick = r.text, r.quick
     except Exception:
         log.exception("Ошибка обработки сообщения WhatsApp")
         text, quick = tr("ru", "error"), []
-    meta.send(get_settings(), m.contact, text, quick)
+    if via_360:
+        d360.send(get_settings(), m.contact, text)
+    else:
+        meta.send(get_settings(), m.contact, text, quick)
 
 
 @app.post("/webhooks/meta")
@@ -109,13 +115,30 @@ async def meta_webhook(request: Request, tasks: BackgroundTasks, x_hub_signature
         raise HTTPException(403, "Подпись Meta не прошла проверку")
     try:
         payload = json.loads(body)
-        found = meta.incoming(settings, payload)
+        found = meta.incoming(payload, settings.meta_phone_number_id)
         meta.delivery(payload)
     except (ValueError, AttributeError, TypeError):
         raise HTTPException(400, "Непонятный формат уведомления") from None
     meta.status["received"] += len(found)
     for m in found:
-        tasks.add_task(_answer_meta, bot(request), m)
+        tasks.add_task(_answer, bot(request), m)
+    return {"ok": True}
+
+
+# ---------- WhatsApp: песочница 360dialog ----------
+@app.post("/webhooks/360dialog/{secret}", include_in_schema=False)
+async def d360_webhook(secret: str, request: Request, tasks: BackgroundTasks) -> dict:
+    if not d360.secret_ok(get_settings(), secret):
+        raise HTTPException(403, "Неизвестный отправитель")
+    try:
+        payload = await request.json()
+        found = meta.incoming(payload)
+        meta.delivery(payload, d360.status)
+    except (ValueError, AttributeError, TypeError):
+        raise HTTPException(400, "Непонятный формат уведомления") from None
+    d360.status["received"] += len(found)
+    for m in found:
+        tasks.add_task(_answer, bot(request), m, True)
     return {"ok": True}
 
 
@@ -217,11 +240,11 @@ def health(svc: BotService = Depends(bot)) -> JSONResponse:
     with session_scope() as s:
         items = s.scalar(select(func.count()).select_from(MenuItem)) or 0
     st, settings = svc.parser.status, get_settings()
-    provider = "meta" if meta.ready(settings) else "twilio" if settings.twilio_auth_token else "off"
+    provider = whatsapp.provider(settings)
     ok = items == len(svc.catalog.items) and items > 0
     return JSONResponse({"ok": ok, "menu_items": items, "restaurants": len(svc.catalog.restaurants),
                          "parser": {"mode": st.mode, "calls": st.calls, "failures": st.failures, "last_error": st.last_error.split(":")[0], "last_ms": st.last_ms},
-                         "whatsapp": {"provider": provider, **(meta.status if provider == "meta" else {})}}, status_code=200 if ok else 503)
+                         "whatsapp": {"provider": provider, **(d360.status if provider == "360dialog" else meta.status if provider == "meta" else {})}}, status_code=200 if ok else 503)
 
 
 @app.get("/api/config")

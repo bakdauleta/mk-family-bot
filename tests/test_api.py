@@ -13,7 +13,7 @@ import pytest
 from fastapi.testclient import TestClient
 from twilio.request_validator import RequestValidator
 
-from app.channels import meta
+from app.channels import d360, meta
 from app.channels.split import split_message
 from app.channels.whatsapp import join_link
 from app.config import Settings, get_settings
@@ -273,6 +273,64 @@ def test_meta_limits():
     bodies = meta._bodies(long, ["Беру", "Дешевле", "Другой вариант", "Без острого"])
     assert all(len(b["text"]["body"]) <= 4096 for b in bodies[:-1])
     assert len(bodies[-1]["interactive"]["body"]["text"]) <= 1024 and len(bodies[-1]["interactive"]["action"]["buttons"]) == 3
+
+
+# ---------- WhatsApp: песочница 360dialog ----------
+class Sandbox:
+    def __init__(self):
+        self.hooks, self.sent, self.code = [], [], 200
+
+    def post(self, url, json, headers, timeout):
+        assert headers["D360-API-KEY"] == "test-360-key"
+        if url.endswith("/v1/configs/webhook"):
+            self.hooks.append(json["url"])
+            return httpx.Response(200, json=json)
+        assert url == "https://waba-sandbox.360dialog.io/v1/messages"
+        if self.code == 200:
+            self.sent.append(json)
+        return httpx.Response(self.code, json={})
+
+
+@pytest.fixture
+def sandbox(monkeypatch):
+    box, s = Sandbox(), get_settings()
+    monkeypatch.setattr(s, "d360_api_key", "test-360-key")
+    monkeypatch.setattr(s, "railway_public_domain", "bot.example")
+    monkeypatch.setattr(d360.httpx, "post", box.post)
+    return box
+
+
+def d360_post(client, message: dict, secret: str | None = None):
+    value = {"messaging_product": "whatsapp", "contacts": [{"profile": {"name": "b"}, "wa_id": message.get("from")}], "messages": [message]}
+    path = secret or d360.secret(get_settings())
+    return client.post(f"/webhooks/360dialog/{path}", json={"entry": [{"changes": [{"value": value, "field": "messages"}]}]})
+
+
+def test_360dialog_full_order_one_message_per_reply(client, sandbox):
+    assert d360.register(get_settings())
+    path = f"/webhooks/360dialog/{d360.secret(get_settings())}"
+    assert sandbox.hooks == ["https://bot.example" + path] and "test-360-key" not in path
+    talk = ("Хочу азиатское на двоих до 7000", "беру", "нет", "самовывоз", "к 19:00", "каспи", "подтверждаю")
+    for n, text in enumerate(talk, 1):
+        assert d360_post(client, wa_text(text, sender="77015556677")).status_code == 200
+        assert len(sandbox.sent) == n  # лимит песочницы: один ответ, одно сообщение
+    assert sandbox.sent[-1]["to"] == "77015556677" and "передан оператору" in sandbox.sent[-1]["text"]["body"]
+    order = client.get("/api/orders", headers=AUTH).json()[0]
+    client.patch(f"/api/orders/{order['id']}", json={"status": "accepted"}, headers=AUTH)
+    assert order["code"] in sandbox.sent[-1]["text"]["body"]
+
+
+def test_360dialog_rejects_stranger_and_shows_limit(client, sandbox):
+    assert d360_post(client, wa_text("донер"), secret="0" * 32).status_code == 403
+    assert not sandbox.sent
+    sandbox.code = 429
+    assert d360_post(client, wa_text("донер", sender="77015556688")).status_code == 200
+    health = client.get("/health").json()["whatsapp"]
+    assert health["provider"] == "360dialog" and health["last_error"].startswith("429")
+
+
+def test_360dialog_closed_without_key(client):
+    assert client.post("/webhooks/360dialog/" + "0" * 32, json={}).status_code == 403
 
 
 # ---------- устойчивость ----------

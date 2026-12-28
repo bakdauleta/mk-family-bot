@@ -45,6 +45,7 @@ uvicorn app.main:app --port 8000
 | `ANTHROPIC_API_KEY` | ключ из Claude Console |
 | `PUBLIC_BASE_URL` | адрес сервиса с `https://`, без слэша в конце |
 | `OPERATOR_TOKEN` | длинный пароль для `/operator` |
+| `D360_API_KEY` | ключ песочницы 360dialog, если WhatsApp идёт через неё |
 | `META_PHONE_NUMBER_ID` | Phone number ID тестового номера |
 | `META_WABA_ID` | ID аккаунта для обмена сообщениями, там же, где номер. Бот сам подпишется на сообщения |
 | `META_ACCESS_TOKEN` | токен из API Setup или постоянный токен |
@@ -55,7 +56,21 @@ uvicorn app.main:app --port 8000
 
 ## Подключение WhatsApp
 
-Бот подключается напрямую через официальный Meta Cloud API. Тестовый номер Meta бесплатный, карта не нужна.
+Бот умеет работать через три официальных канала. Нужен любой один, серые подключения не используются.
+
+### Песочница 360dialog (самый быстрый способ)
+
+360dialog это официальный партнёр WhatsApp. Регистрация и карта не нужны.
+
+1. С телефона отправьте в WhatsApp слово `START` на номер +55 11 4673-3492 ([открыть чат](https://wa.me/551146733492?text=START)). В ответ придёт ключ.
+2. Впишите его в переменную `D360_API_KEY`. Адрес вебхука бот сообщит песочнице сам при запуске.
+3. Напишите в тот же чат «Хочу плов».
+
+Песочница отвечает только номеру, с которого получен ключ, и пропускает не больше 25 ответов. Репетируйте в веб-чате: бот там тот же.
+
+### Meta Cloud API
+
+Тестовый номер Meta бесплатный, карта не нужна. Новому аккаунту Meta может запретить отправку до подтверждения компании (ошибка 131031).
 
 1. На [developers.facebook.com](https://developers.facebook.com) нажмите **Create App**, выберите сценарий **Connect with customers through WhatsApp**.
 2. В разделе **API Setup** выберите тестовый номер (свой не подключайте) и добавьте до пяти своих телефонов как получателей.
@@ -69,7 +84,9 @@ uvicorn app.main:app --port 8000
 - Временный токен живёт меньше суток. Перед съёмкой видео обновите его или сделайте постоянный: Business Settings → **System users** → **Generate token**.
 - На тестовый номер могут писать только добавленные телефоны. Для всех остальных есть веб-чат с тем же ботом.
 
-Запасной канал: Twilio. Вебхук `<адрес>/webhooks/whatsapp`, переменные `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_WHATSAPP_FROM`, `TWILIO_SANDBOX_CODE`. Если заданы ключи Meta, бот пишет клиентам через Meta.
+### Twilio Sandbox
+
+Вебхук `<адрес>/webhooks/whatsapp`, переменные `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_WHATSAPP_FROM`, `TWILIO_SANDBOX_CODE`. Если заданы ключи нескольких каналов, бот выбирает по порядку: 360dialog, Meta, Twilio.
 
 ## Тесты
 
@@ -95,6 +112,15 @@ WhatsApp / веб-чат
 ```
 
 Подробнее: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Сценарий видео: [docs/VIDEO_SCRIPT.md](docs/VIDEO_SCRIPT.md).
+
+## Сторонние компоненты и AI
+
+- **В самом боте:** Claude API (модель Claude Haiku 5.5) переводит сообщение клиента в параметры. Если ключа нет или API недоступен, работает парсер правил.
+- **При разработке:** код, тесты, тексты и презентация подготовлены с помощью AI-ассистента Claude (Anthropic).
+- **Библиотеки:** FastAPI, Uvicorn, SQLAlchemy, Psycopg, Pydantic, httpx, openpyxl, RapidFuzz, Snowball Stemmer, Twilio SDK, Anthropic SDK, Pytest.
+- **Сервисы:** Railway (сервер и PostgreSQL), GitHub Actions (проверка тестов), 360dialog, Meta Cloud API или Twilio (WhatsApp).
+- **Шрифт:** Golos Text, лицензия SIL OFL.
+- **Данные:** меню и часы работы из файла кейса MK Family.
 
 ## Обновление меню
 
