@@ -35,8 +35,9 @@
   .step b { background: var(--tile); color: #fff; padding: 3mm 4mm; }
   .step span { padding: 3mm 4mm; }
   .step.ai b { background: var(--granat); }
-  ul.plain { margin: 0 0 4mm; padding-left: 5mm; }
-  ul.plain li { margin-bottom: 1.6mm; }
+  pre { background: var(--ground); padding: 4mm 5mm; margin: 2mm 0 4mm; font: 9.5pt/1.5 Consolas, Menlo, "DejaVu Sans Mono", monospace; white-space: pre-wrap; }
+  ul.plain, ol.plain { margin: 0 0 4mm; padding-left: 5mm; }
+  ul.plain li, ol.plain li { margin-bottom: 1.6mm; }
   .key { border-left: 1.4mm solid var(--granat); padding: 1mm 0 1mm 5mm; font-size: 12.5pt; margin: 0 0 6mm; }
 </style>
 </head>
@@ -51,7 +52,7 @@
         <li><b>763</b> позиции меню из базы, без выдуманных</li>
         <li><b>8</b> ресторанов в одном диалоге</li>
         <li><b>2</b> языка: русский и казахский, можно вперемешку</li>
-        <li><b>385</b> автоматических тестов</li>
+        <li><b>402</b> автоматических теста</li>
       </ul>
     </div>
     <img class="phone" src="img/budget.png" alt="Бот подобрал набор на двоих до 7000 тенге">
@@ -75,7 +76,7 @@
   <h2>AI понимает, а считает код</h2>
   <p>Языковая модель не видит цен и не пишет ответ клиенту. Она переводит сообщение в параметры, остальное делает обычная программа по базе.</p>
   <div class="flow">
-    <div class="step"><b>WhatsApp, веб-чат</b><span>Официальный Meta Cloud API, проверка подписи, защита от повторной доставки</span></div>
+    <div class="step"><b>WhatsApp, веб-чат</b><span>Официальный WhatsApp API: песочница 360dialog или Meta Cloud API. Проверка отправителя, защита от повторной доставки</span></div>
     <div class="step ai"><b>Claude Haiku 5.5</b><span>Текст → намерение, люди, бюджет, блюда, время. Ответ строго по схеме, без поля «цена»</span></div>
     <div class="step"><b>Диалог</b><span>Помнит контекст, задаёт один следующий вопрос. Состояние хранится в базе и переживает перезапуск</span></div>
     <div class="step"><b>Ядро</b><span>Поиск по меню, наборы под бюджет, корзины, часы работы, доставка</span></div>
@@ -89,7 +90,7 @@
     <li><b>Модель можно заменить.</b> Парсер — отдельный модуль. После запуска на реальных диалогах можно дообучить свою модель.</li>
   </ul>
   <h3>Технологии</h3>
-  <p>Python, FastAPI, SQLAlchemy, PostgreSQL, Pydantic, Meta WhatsApp Cloud API, Claude API, Docker, Pytest.</p>
+  <p>Python, FastAPI, SQLAlchemy, PostgreSQL, Pydantic, WhatsApp Cloud API (360dialog, Meta), Claude API, Docker, Pytest.</p>
   <div class="num">3</div>
 </section>
 
@@ -127,7 +128,7 @@
   <p>Тесты читают Excel отдельно от бота и сверяют с ним каждый ответ: название блюда, цену, сумму.</p>
   <table>
     <tr><th style="width:72%">Проверка</th><th>Объём</th></tr>
-    <tr><td>Сценарии диалогов, включая 20 обязательных из задания</td><td>77</td></tr>
+    <tr><td>Сценарии диалогов, включая 20 обязательных из задания</td><td>136</td></tr>
     <tr><td>Размеченные фразы: русский, казахский, смесь, опечатки, атаки</td><td>163</td></tr>
     <tr><td>Случайные диалоги: заказ не создаётся без подтверждения и в нерабочее время</td><td>12 по 120 сообщений</td></tr>
     <tr><td>Случайные запросы на подбор: бюджет, порции, ограничения</td><td>250</td></tr>
@@ -147,13 +148,13 @@
         <li>Деньги не списываются, способ оплаты только записывается.</li>
         <li>Точную стоимость курьера подтверждает оператор: в базе указано «от <span style="white-space:nowrap">600&nbsp;₸</span>».</li>
         <li>Голосовые сообщения и фото пока не разбираются.</li>
-        <li>Номер WhatsApp тестовый: он отвечает только добавленным телефонам. Для всех остальных есть веб-чат с тем же ботом.</li>
+        <li>WhatsApp работает через песочницу: она отвечает одному телефону и пропускает до 25 сообщений. Для всех остальных есть веб-чат с тем же ботом.</li>
       </ul>
     </div>
     <div>
       <h3>Что дальше</h3>
       <ul class="plain">
-        <li>Собственный номер WhatsApp вместо тестового.</li>
+        <li>Собственный номер WhatsApp вместо песочницы.</li>
         <li>Составы и острота от кухни: бот сразу начнёт отвечать точнее.</li>
         <li>Передача заказа в кассовую систему ресторанов.</li>
         <li>Дообучение своей модели на реальных диалогах MK Family.</li>
@@ -161,6 +162,36 @@
     </div>
   </div>
   <div class="num">6</div>
+</section>
+
+<section class="page">
+  <h2>Как открыть и запустить</h2>
+  <h3>Попробовать без установки</h3>
+  <p>Веб-чат: <b>mk-family-bot-production.up.railway.app</b>. Код входа не нужен: откройте ссылку и напишите, например, «Хочу азиатское на двоих до 7000».</p>
+  <p>Код: <b>github.com/bakdauleta/mk-family-bot</b></p>
+  <h3 style="margin-top: 6mm">На своём компьютере</h3>
+  <p>Нужен Python 3.12 или новее. Ключи не обязательны: без них работают веб-чат, страница оператора и разбор сообщений на правилах.</p>
+  <pre>git clone https://github.com/bakdauleta/mk-family-bot.git
+cd mk-family-bot
+python -m venv .venv
+source .venv/bin/activate       # Windows: .venv\Scripts\activate
+pip install -r requirements-dev.txt
+cp .env.example .env            # Windows: copy .env.example .env
+uvicorn app.main:app --port 8000</pre>
+  <p>Чат откроется на <b>localhost:8000</b>, страница оператора на <b>localhost:8000/operator</b>. Пароль оператора задаётся в файле <b>.env</b>, переменная OPERATOR_TOKEN. Меню загружается из Excel при первом запуске.</p>
+  <h3 style="margin-top: 6mm">На сервере</h3>
+  <ol class="plain">
+    <li>В Railway создайте проект из репозитория: он сам найдёт Dockerfile.</li>
+    <li>Добавьте базу PostgreSQL и переменные DATABASE_URL, OPERATOR_TOKEN, PUBLIC_BASE_URL.</li>
+    <li>Для AI добавьте ANTHROPIC_API_KEY, для WhatsApp D360_API_KEY. Адрес вебхука бот сообщит песочнице сам.</li>
+    <li>Откройте /health: там видно, загружено ли меню и работает ли WhatsApp.</li>
+  </ol>
+  <h3 style="margin-top: 6mm">Проверить</h3>
+  <pre>python -m pytest</pre>
+  <p>Тесты идут около минуты, ключи и сеть им не нужны.</p>
+  <h3 style="margin-top: 6mm">Сторонние компоненты</h3>
+  <p>Код и тексты подготовлены с помощью AI-ассистента Claude. Полный список библиотек, сервисов и лицензий есть в README.</p>
+  <div class="num">7</div>
 </section>
 </body>
 </html>
