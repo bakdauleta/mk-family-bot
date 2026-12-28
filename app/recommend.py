@@ -68,7 +68,7 @@ def allowed(item: Item, exclude: set[str]) -> bool:
     return True
 
 
-FREE_DELIVERY_ROLES = ("drink", "dessert", "salad", "side", "snack", "pastry")
+FREE_DELIVERY_ROLES = ("drink", "dessert", "salad", "side", "snack", "pastry", "bread")
 FREE_DELIVERY_EXTRA = 1500  # насколько дороже нехватки может быть позиция, которую предлагаем ради бесплатной доставки
 
 

@@ -679,9 +679,10 @@ class RuleParser:
         chunks = [c.strip() for c in re.split(r"[,;\n]", raw) if c.strip()]
         addr = []
         about_delivery = bool(re.search(r"доставк|достав\w|город|привез|жеткиз|калад|кала ", fold(raw))) or ctx.pending in ("fulfilment", "zone")
+        about_delivery = about_delivery or bool(re.search(r"\b(кв|квартира|офис|подъезд|пэтер)\.?\s*\d", fold(raw)))  # «Абая 10, кв 5»
         for c in chunks:
             fc = fold(c)
-            bare = about_delivery and re.fullmatch(r"\s*(я\s+|мы\s+|живу\s+)?(на\s+|по\s+)?[а-я]{4,}(\s+[а-я]{3,}){0,2}\s+\d{1,3}\s?[а-д]?(\s*(кв|/|-)\.?\s*\d+)?\s*", fc) \
+            bare = about_delivery and re.fullmatch(r"\s*(?:(?:привез|достав|жеткиз)\w*\s+)?(я\s+|мы\s+|живу\s+)?(на\s+|по\s+)?[а-я]{4,}(\s+[а-я]{3,}){0,2}\s+\d{1,3}\s?[а-д]?(\s*(кв|/|-)\.?\s*\d+)?\s*", fc) \
                 and not any(len(w) > 3 and self.catalog.knows(w) for w in words(c)) and not re.search(r"адам|человек|персон|порци|минут|час|сагат|тенге", fc)
             named = re.search(r"\bадрес\w*\b.*\d|мекенжай\w*.*\d", fc)
             if (re.search(self.STREET, fc) and re.search(r"\d", fc)) or bare or named or addr and re.fullmatch(r"(кв|дом|д|подъезд|этаж|офис|корпус)?\.?\s*\d+\w?", fc):
@@ -943,6 +944,9 @@ class RuleParser:
             p.intents.remove("recommend")
         if p.address and p.has("other_option"):
             p.intents.remove("other_option")
+        if ctx.pending in ("proposal", "low_budget") and not p.dishes and (p.fulfilment or p.zone or p.time.kind or p.payment or p.address) and \
+                re.match(r"\s*(ну\s+|да\s+|ок\s+)?(беру|берем|возьму|возьмем|аламын|аламыз|оформляй\w*)\b", plain):
+            p.add("accept")  # «беру, доставка в городе»
         if p.has("other_option", "cheaper") and p.has("reject"):
             p.intents.remove("reject")
         if p.has("reject") and (p.has("order_dish", "remove_dish", "replace_dish") or p.exclude):

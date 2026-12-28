@@ -51,6 +51,27 @@ def test_free_delivery_hint(chat):
         assert sum(c["total"] for c in chat.last.cart) >= 7000
 
 
+def test_video_scenario(chat):
+    """Сценарий из docs/VIDEO_SCRIPT.md: ровно те сообщения, которые снимаем в WhatsApp."""
+    chat.at("2026-12-28 17:30")
+    chat("Хочу азиатское на двоих до 7000", "а без острого?")
+    text = chat("беру, доставка в городе")
+    assert "До бесплатной доставки не хватает 340 ₸. Добавить Лепешка (160 г) за 350 ₸? Получится 7 010 ₸" in text
+    chat("да", "Абая 10, кв 5")
+    assert "60 минут" in chat("через 10 минут") and "18:30" in chat.last.text
+    text = chat("да", "каспи")
+    assert "Доставка (город): Абая 10, кв 5" in text and "7 010 ₸" in text and "без острого" in text
+    assert "передан оператору" in chat("подтверждаю")
+
+
+@pytest.mark.parametrize("phrase", ["Абая 10, кв 5", "привезите на Абая 10, кв 5", "Абилкайыр хана 52, кв 14"])
+def test_street_is_not_lost(service, phrase):
+    from app.parser.schema import Context
+
+    address = service.parser.rules.parse(phrase, Context(pending="upsell")).address
+    assert "10, кв 5" in address or "52, кв 14" in address
+
+
 def test_upsell_is_never_a_sauce(service):
     rec, cat = service.recommender, service.catalog
     for rest in cat.restaurants:
