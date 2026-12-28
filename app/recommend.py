@@ -68,6 +68,10 @@ def allowed(item: Item, exclude: set[str]) -> bool:
     return True
 
 
+FREE_DELIVERY_ROLES = ("drink", "dessert", "salad", "side", "snack", "pastry")
+FREE_DELIVERY_EXTRA = 1500  # насколько дороже нехватки может быть позиция, которую предлагаем ради бесплатной доставки
+
+
 def unwanted(item: Item, avoid: list[str]) -> bool:
     """«Плов не хочу»: ни отдельным блюдом, ни внутри набора."""
     if not avoid:
@@ -104,6 +108,11 @@ class Recommender:
             out.append((name, weight))
         out.sort(key=lambda p: -p[1])
         return out
+
+    def cuisines_of(self, restaurant: str) -> set[str]:
+        """Кухни, на которых ресторан специализируется по описанию в базе."""
+        text = self.catalog.restaurants[restaurant].cuisine.lower()
+        return {c for c, words in CUISINE_TEXT.items() if any(w in text for w in words)}
 
     # ---------- наборы ----------
     def propose(self, prefs: Prefs, now: datetime, avoid: set[str] | None = None, limit: int = 2,
@@ -417,8 +426,10 @@ class Recommender:
 
     # ---------- допродажа ----------
     def upsell(self, restaurant: str, cart: list[tuple[str, int]], declined: set[str], exclude: set[str],
-               people: int | None, room: int | None) -> tuple[Item, int, bool] | None:
-        """Одна подходящая позиция из того же ресторана: (блюдо, количество, входит ли в бюджет)."""
+               people: int | None, room: int | None, missing: int = 0) -> tuple[Item, int, bool] | None:
+        """Одна подходящая позиция из того же ресторана: (блюдо, количество, входит ли в бюджет).
+
+        missing: сколько не хватает до бесплатной доставки. Если немного, ищем то, что закроет разницу."""
         in_cart = {i for i, _ in cart}
         items = [self.catalog.get(i) for i, _ in cart]
         roles = {i.role for i in items}
@@ -449,13 +460,19 @@ class Recommender:
         if "salad" not in roles and "салат" not in composition and roles & {"main", "soup", "combo"}:
             order += pick("salad", "ачичук", "чобан", "цезарь")
         order += pick("dessert", "чизкейк", "торт", "пирожное", "пахлава")
-        order += pick("bread", "лепешка") + pick("side", "фри") + pick("snack") + pick("pastry") + pick("sauce")
+        order += pick("bread", "лепешка") + pick("side", "фри") + pick("snack") + pick("pastry")
         if not order:
             order = sorted((i for i in pool if i.role == "main"), key=lambda i: i.price)
 
         def qty(i: Item) -> int:
             return math.ceil(n / 4) if i.role == "drink" and (i.volume or 0) >= 900 else 1
 
+        if missing:
+            sides = [i for i in pool if i.role in FREE_DELIVERY_ROLES and not (n == 1 and (i.volume or 0) >= 900)]
+            closing = [i for i in sides if missing <= i.price * qty(i) <= missing + FREE_DELIVERY_EXTRA]
+            if closing:
+                best = min(closing, key=lambda i: (i.role in roles, i.price * qty(i), i.id))
+                return best, qty(best), room is None or best.price * qty(best) <= room
         if room is not None:
             for i in order:
                 if i.price * qty(i) <= room:

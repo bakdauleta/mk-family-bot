@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session, selectinload
 
 from . import clock
 from .config import Settings, get_settings
-from .db import Base, engine, session_scope
+from .db import create_tables, session_scope
 from .delivery import Delivery
 from .dialog.manager import Dialog, OrderDraft, _Turn
 from .dialog.quick import quick_replies
@@ -46,7 +46,7 @@ class Reply:
 class BotService:
     def __init__(self, settings: Settings | None = None, claude: ClaudeParser | None = None):
         self.settings = settings or get_settings()
-        Base.metadata.create_all(engine())
+        create_tables()
         with session_scope() as s:
             report = import_menu(s, self.settings.menu_xlsx)
             log.info("Меню: %s позиций, %s ресторанов, %s адресов", report.items, report.restaurants, report.branches)

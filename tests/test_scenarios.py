@@ -86,7 +86,7 @@ def test_09_500_for_three(chat):
 
 def test_10_no_pizza_in_sarqyt(chat):
     text = chat("хочу пиццу из Sarqyt")
-    assert "В *Sarqyt* нет «пицца»" in text and "Пиде" in text
+    assert "«пицца» в *Sarqyt* нет" in text and "Маргарита" in text and "Пиде" in text
     assert not chat.last.cart
 
 
@@ -148,7 +148,7 @@ def test_17_people_change(chat):
 
 def test_18_two_restaurants(chat):
     text = chat("Хочу плов из Afsona и торт из NAN")
-    assert "AFSONA" in text and "Afsona Family" in text and "В *NAN Cakes&Bakes* нет «торт»" in text
+    assert "AFSONA" in text and "Afsona Family" in text and "«торт» в *NAN Cakes&Bakes* нет" in text
     chat("плов чайханский и чизкейк малина")
     assert chat.cart == {"AFSONA": {"Плов чайханский": 1}, "NAN Cakes&Bakes": {"Чизкейк малина": 1}}
     code = chat.finish("доставка")

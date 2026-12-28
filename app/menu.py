@@ -86,6 +86,8 @@ class Item:
     volume: float | None
     composition: str | None
     spicy_base: bool
+    spicy_note: str | None = None
+    description: str | None = None
     tags: dict[str, str] = field(default_factory=dict)
     name_tokens: tuple[str, ...] = ()
     cat_tokens: tuple[str, ...] = ()
@@ -202,7 +204,8 @@ class Catalog:
             tags.setdefault(t.item_id, {})[t.tag] = t.source
         items = [
             Item(m.id, rests[m.restaurant_id].name, m.category, m.name, m.price_kzt, m.old_price_kzt, m.portion,
-                 m.weight_g, m.volume_ml, m.composition, (m.spicy or "").lower() == "да", tags.get(m.id, {}))
+                 m.weight_g, m.volume_ml, m.composition, (m.spicy or "").lower() == "да", m.spiciness_note, m.description,
+                 tags.get(m.id, {}))
             for m in session.scalars(select(MenuItem).order_by(MenuItem.id))
         ]
         infos = [RestaurantInfo(r.name, r.cuisine, branches.get(r.id, [])) for r in rests.values() if r.id in branches]
@@ -300,6 +303,25 @@ class Catalog:
             return query
         hits = {w: s for w, s in self._token_hits(SYNONYMS.get(toks[0], toks[0])).items() if s >= 0.95}
         return max(hits, key=lambda w: (hits[w] == 1.0, self.vocab[w])) if hits else query
+
+    def title(self, query: str) -> str:
+        """Название для ответа: «пиццу ананасами» (предлог убран при разборе) → «пицца с ананасами»."""
+        toks = query.split()
+        if len(toks) < 2:
+            return self.nominative(query)
+        with_what = ("ами", "ями", "ой", "ей", "ом", "ем")
+        rest = [f"с {t}" if len(t) > 4 and t.endswith(with_what) else self.nominative(t) for t in toks[1:]]
+        return " ".join([self.nominative(toks[0]), *rest])
+
+    def same_kind(self, query: str, skip: list[str]) -> list[Item]:
+        """Блюда того же вида в других ресторанах: на «пиццу с ананасами» отдаём настоящие пиццы."""
+        best: list[Item] = []
+        for t in self.query_tokens(query):
+            found = [i for i, _ in self.search(t) if i.restaurant not in skip and any(_similar(t, n) >= 0.9 for n in i.name_tokens)]
+            if any(_similar(t, i.name_tokens[0]) >= 0.9 for i in found):  # вид блюда стоит в названии первым: «Пицца …», а не «Сок ананас»
+                return found
+            best = best or found
+        return best
 
     def similar_items(self, query: str, restaurant: str, limit: int = 4) -> list[Item]:
         """Чем заменить блюдо, которого в этом ресторане нет: та же роль, что у найденного в других ресторанах."""

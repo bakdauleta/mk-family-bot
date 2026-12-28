@@ -4,7 +4,7 @@ from __future__ import annotations
 from contextlib import contextmanager
 from typing import Iterator
 
-from sqlalchemy import create_engine, event
+from sqlalchemy import create_engine, event, inspect, text
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 from .config import get_settings
@@ -34,6 +34,17 @@ def init_engine(url: str | None = None):
 
     _factory = sessionmaker(_engine, expire_on_commit=False)
     return _engine
+
+
+def create_tables() -> None:
+    """Создаёт таблицы и добавляет новые колонки в уже работающую базу, не трогая заказы."""
+    Base.metadata.create_all(engine())
+    have = {t: {c["name"] for c in inspect(engine()).get_columns(t)} for t in Base.metadata.tables}
+    with engine().begin() as conn:
+        for name, table in Base.metadata.tables.items():
+            for col in table.columns:
+                if col.name not in have[name] and col.nullable:
+                    conn.execute(text(f'ALTER TABLE {name} ADD COLUMN {col.name} {col.type.compile(engine().dialect)}'))
 
 
 def engine():

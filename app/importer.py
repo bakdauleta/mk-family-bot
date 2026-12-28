@@ -8,17 +8,20 @@ from __future__ import annotations
 import hashlib
 from collections import Counter
 from dataclasses import dataclass, field
+from pathlib import Path
 
 import openpyxl
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session
 
-from . import clock
+from . import clock, tagging
 from .models import (Branch, CartItem, DeliveryRule, ImportLog, MenuItem, MenuTag, Restaurant)
 from .tagging import BASE_PROTEIN, compute_tags
 
 MENU_COLUMNS = ["id", "restaurant", "category", "name", "price_kzt", "old_price_kzt", "portion", "weight_g",
                 "volume_ml", "composition", "spicy", "main_protein_auto", "source_url"]
+# Есть только в базе от 27 декабря. Со старым файлом бот тоже работает, просто меньше знает об остроте и составе.
+NEW_COLUMNS = ["spiciness", "spiciness_note", "description"]
 
 
 class ImportError_(RuntimeError):
@@ -50,7 +53,8 @@ def _s(value) -> str | None:
 
 
 def import_menu(session: Session, path: str, force: bool = False) -> ImportReport:
-    digest = hashlib.sha256(open(path, "rb").read()).hexdigest()
+    # В отпечаток входят и правила тегов: поправили правила, теги пересчитаются при следующем запуске.
+    digest = hashlib.sha256(Path(path).read_bytes() + Path(tagging.__file__).read_bytes()).hexdigest()
     last = session.scalar(select(ImportLog).order_by(ImportLog.id.desc()).limit(1))
     have = session.scalar(select(func.count()).select_from(MenuItem)) or 0
     if not force and last and last.file_hash == digest and have == last.items:
@@ -93,6 +97,7 @@ def import_menu(session: Session, path: str, force: bool = False) -> ImportRepor
             portion=_s(row["portion"]), weight_g=row["weight_g"], volume_ml=row["volume_ml"],
             composition=_s(row["composition"]), spicy=_s(row["spicy"]),
             main_protein_auto=_s(row["main_protein_auto"]), source_url=_s(row["source_url"]),
+            **{c: _s(row.get(c)) for c in NEW_COLUMNS},
         )
         item_id = _s(row["id"])
         if session.get(MenuItem, item_id):
@@ -105,7 +110,8 @@ def import_menu(session: Session, path: str, force: bool = False) -> ImportRepor
         item_id, name = _s(row["id"]), _s(row["name"])
         tags = compute_tags(restaurant=_s(row["restaurant"]), category=_s(row["category"]), name=name,
                             composition=_s(row["composition"]), spicy=_s(row["spicy"]),
-                            protein=_s(row["main_protein_auto"]), weight=row["weight_g"])
+                            protein=_s(row["main_protein_auto"]), weight=row["weight_g"],
+                            spiciness=_s(row.get("spiciness")), description=_s(row.get("description")))
         for tag, source in tags.items():
             session.add(MenuTag(item_id=item_id, tag=tag, source=source))
         ours = {t for t in tags if t in BASE_PROTEIN.values()}
@@ -149,9 +155,9 @@ def _validate(menu: list[dict], rests: list[dict]) -> None:
 
 def main() -> None:
     from .config import get_settings
-    from .db import Base, engine, session_scope
+    from .db import create_tables, session_scope
 
-    Base.metadata.create_all(engine())
+    create_tables()
     with session_scope() as s:
         rep = import_menu(s, get_settings().menu_xlsx, force=True)
         print(f"Импортировано: {rep.items} позиций, {rep.restaurants} ресторанов, {rep.branches} адресов")

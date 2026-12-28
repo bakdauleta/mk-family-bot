@@ -3,6 +3,7 @@
 Важное различие по источнику:
 - base: так написано в исходной базе (например, spicy = «да»);
 - name / composition: прямо видно из названия или состава;
+- description: написано в описании блюда с сайта (бывают ошибки, поэтому расхождение с названием отмечаем тегом unclear);
 - category: следует из раздела меню;
 - weight: оценка по весу порции;
 - recipe: так блюдо обычно готовят. Такой тег используется ТОЛЬКО для осторожного исключения
@@ -120,7 +121,8 @@ def serves_of(role: str, name: str, composition: str | None, weight: float | Non
 
 
 def compute_tags(*, restaurant: str, category: str, name: str, composition: str | None, spicy: str | None,
-                 protein: str | None, weight: float | None) -> dict[str, str]:
+                 protein: str | None, weight: float | None, spiciness: str | None = None,
+                 description: str | None = None) -> dict[str, str]:
     """Возвращает {тег: источник}."""
     tags: dict[str, str] = {}
 
@@ -128,18 +130,24 @@ def compute_tags(*, restaurant: str, category: str, name: str, composition: str 
         tags.setdefault(tag, source)
 
     n, comp, cat = norm(name), norm(composition or ""), norm(category)
+    desc = norm(description or "")
     full = f"{n} | {comp}"
     role = role_of(category, name)
     add(f"role:{role}", "category")
     serves, src = serves_of(role, name, composition, weight, category)
     add(f"serves:{serves}", src)
 
-    if (spicy or "").strip().lower() == "да":
+    mark = (spiciness or "").strip().lower()
+    if (spicy or "").strip().lower() == "да" or mark == "острое":
         add("spicy", "base")
     if _has(SPICY_NAME, n):
         add("spicy", "name")
     elif _has(SPICY_NAME, comp):
         add("spicy", "composition")
+    if "spicy" in tags:
+        pass
+    elif mark == "неострое":
+        add("mild", "base")
     elif _has(SPICY_RECIPE, full):
         add("maybe_spicy", "recipe")
 
@@ -149,14 +157,23 @@ def compute_tags(*, restaurant: str, category: str, name: str, composition: str 
                 add(tag, "name")
             elif comp and _has(pattern, comp):
                 add(tag, "composition")
+        named_meat = {t for t in PROTEIN if t in tags}
+        in_desc = {t for t, pattern in PROTEIN.items() if desc and _has(pattern, desc)}
+        if named_meat and in_desc and not named_meat & in_desc:
+            add("unclear", "description")
+        for tag in in_desc:
+            add(tag, "description")
 
     for tag, named, recipe in (("dairy", DAIRY_NAME, DAIRY_RECIPE), ("nuts", NUTS_NAME, NUTS_RECIPE)):
         if _has(named, n):
             add(tag, "name")
         elif comp and _has(named, comp):
             add(tag, "composition")
-        elif _has(recipe, full):
+        elif desc and _has(named, desc):
+            add(tag, "description")
+        elif _has(recipe, f"{full} | {desc}"):
             add(f"maybe_{tag}", "recipe")
+    full = f"{full} | {desc}"
     if _has(EGG_RECIPE, full):
         add("maybe_egg", "recipe")
     if _has(GLUTEN_RECIPE, full):

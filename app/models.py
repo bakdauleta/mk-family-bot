@@ -53,6 +53,9 @@ class MenuItem(Base):
     spicy: Mapped[str | None] = mapped_column(String(10))
     main_protein_auto: Mapped[str | None] = mapped_column(String(40))
     source_url: Mapped[str | None] = mapped_column(String(200))
+    spiciness: Mapped[str | None] = mapped_column(String(20))  # «острое» / «неострое», колонка появилась в базе от 27 декабря
+    spiciness_note: Mapped[str | None] = mapped_column(Text)
+    description: Mapped[str | None] = mapped_column(Text)
     restaurant: Mapped[Restaurant] = relationship()
 
 

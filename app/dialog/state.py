@@ -30,6 +30,7 @@ class Upsell(BaseModel):
     item_id: str
     qty: int
     fits: bool = True
+    free_delivery: bool = False  # предложили, чтобы доставка стала бесплатной
 
 
 class State(BaseModel):
