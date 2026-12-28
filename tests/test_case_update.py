@@ -184,6 +184,11 @@ def test_allergy_question_is_remembered(chat):
     assert not {n for _, n in lines} & bad and "гарантировать" in chat.last.text
 
 
+def test_intolerance_is_remembered(chat):
+    text = chat("ребёнку с непереносимостью молока ваши фетучини альфредо можно?")
+    assert "молочное есть" in text and "без молочного" in text and not chat.last.cart
+
+
 def test_dish_against_allergy_gets_a_warning(chat):
     text = chat("донер из курицы, у меня аллергия на глютен")
     assert "есть глютен" in text and "«лаваша»" in text and "гарантировать отсутствие аллергена я не могу" in text

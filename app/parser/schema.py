@@ -95,6 +95,8 @@ class Parsed(BaseModel):
         self.ask = [c for c in dict.fromkeys(self.ask) if c in EXCLUDES and c != "spicy"]
         if self.ask:  # вопрос о составе не должен попасть в корзину
             self.topic = "composition"
+            if self.allergy:  # «с непереносимостью молока подойдёт?»: это ещё и ограничение на весь разговор
+                self.exclude += [a for a in self.ask if a not in self.exclude]
             if self.dishes and not self.topic_dish:
                 self.topic_dish = self.dishes[0].query
             self.dishes = []

@@ -194,6 +194,7 @@ def merge(smart: Parsed, ruled: Parsed, ctx: Context) -> Parsed:
     if ctx.options_count == 0:
         smart.options = []
     smart.ask = smart.ask or ruled.ask
+    smart.allergy = smart.allergy or ruled.allergy
     if smart.ask and not smart.topic_dish and not smart.dishes:
         smart.topic_dish = ruled.topic_dish
     smart.exclude = list(dict.fromkeys(smart.exclude + ruled.exclude))

@@ -416,7 +416,7 @@ class RuleParser:
             p.allergy = True
         t = self._refused(t, p)
         for key, pat in EXCLUDE_WORDS.items():
-            neg = (rf"\b(?:без|кроме)\s+(?:всего\s+|ничего\s+)?(?:{pat})|(?:{_ALLERGY})\s+на\s+(?:\w+\s+и\s+)?(?:{pat})|"
+            neg = (rf"\b(?:без|кроме)\s+(?:всего\s+|ничего\s+)?(?:{pat})|(?:{_ALLERGY})\s+(?:на\s+)?(?:\w+\s+и\s+)?(?:{pat})|"
                    rf"\bне\s+(?:ем|едим|ест|люблю|любим|переношу|хочу|хотим|надо|нужно)\s+(?:{pat})|(?:{pat})\s+(?:нельзя|не\s+(?:ем|едим|ест|люблю|любим|надо|нужно|хочу|хотим|переношу))")
             m = re.search(neg, t)
             if key == "spicy":
