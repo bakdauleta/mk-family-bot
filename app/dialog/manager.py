@@ -534,7 +534,7 @@ class _Turn:
         st, why = self.st, []
         if set(st.cuisines) & self.d.rec.cuisines_of(pr.restaurant):
             why.append(tr(self.lang, "why_cuisine"))
-        meats = [w for w in st.want if any(self.item(x.item_id).has(w) for x in pr.lines)]
+        meats = [w for w in st.want if want_word(self.lang, w) and any(self.item(x.item_id).has(w) for x in pr.lines)]
         if meats:
             why.append(tr(self.lang, "why_want", what=", ".join(want_word(self.lang, w) for w in meats)))
         if st.budget_total and pr.total <= st.budget_total:

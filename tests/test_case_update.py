@@ -252,3 +252,8 @@ def test_combo_inherits_limits_from_its_dishes(service):
     """В «Обеде» с пастой карбонара бекон не назван, но отдельная карбонара в этом ресторане с беконом."""
     combo = next(i for i in service.catalog.items.values() if i.restaurant == "Traveler's Coffee" and i.name.startswith("Комбо №1"))
     assert combo.tags["maybe_pork"] == "part"
+
+
+def test_reason_has_no_empty_words(chat):
+    text = chat("салем, хочу бирдене острое на 4 адам, 15 мың")
+    assert "Себебі: ащы тағам бар" in text
