@@ -71,6 +71,7 @@ class State(BaseModel):
     time_asap: bool = False
     time_checked: bool = False
     suggested_iso: str = ""
+    asked_iso: str = ""  # время, в которое закрыто: вернём его, если клиент сменит доставку на самовывоз
     day_hint: int = 0
     payment: str = ""
     comments: list[str] = Field(default_factory=list)

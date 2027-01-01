@@ -40,7 +40,7 @@ class TimeRef(BaseModel):
     kind: Literal["", "asap", "clock", "relative"] = ""
     hour: int = -1
     minute: int = 0
-    day: int = 0  # 0 сегодня, 1 завтра, 2 послезавтра
+    day: int = 0  # 0 сегодня, 1 завтра, 2 послезавтра, -1 вчера
     minutes: int = 0  # для relative
     explicit_part: bool = False  # клиент сам сказал «утра», «вечера» или назвал час 13-23
 
@@ -73,6 +73,8 @@ class Parsed(BaseModel):
     comment: str = ""
     company: bool = False
     add_to: bool = False  # «добавь», «ещё»: дополнить текущий набор, а не начать новый
+    only: bool = False  # «только плов»: оставить названное, остального не надо
+    other_city: str = ""  # просят доставить в другой город
     source: str = "rules"
     sure: bool = False  # парсер правил разобрал сообщение целиком, AI не нужен
 
@@ -116,7 +118,9 @@ class Parsed(BaseModel):
         self.comment = self.comment.strip()[:250]
         self.unknown_restaurant = self.unknown_restaurant.strip()[:40]
         self.topic_dish = self.topic_dish.strip()[:80]
+        self.other_city = self.other_city.strip()[:40]
         t = self.time
+        t.day = max(-1, min(t.day, 30))
         if t.kind == "clock" and not (0 <= t.hour <= 24 and 0 <= t.minute < 60):
             self.time = TimeRef()
         if t.kind == "relative" and not (0 < t.minutes <= 7 * 24 * 60):

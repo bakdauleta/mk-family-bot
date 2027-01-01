@@ -26,7 +26,7 @@ SYSTEM = f"""Ты модуль понимания сообщений для бо
 - «Без лука», «побольше соуса», «позвоните заранее»: это comment, а не exclude.
 - restaurants: официальные названия. «Афсона» без уточнения = "{AFSONA_ANY}" (ресторанов два: AFSONA и Afsona Family). «Афсона Фэмили» = "Afsona Family". «нан» со строчной по-казахски это хлеб, а не ресторан NAN.
 - unknown_restaurant: чужое заведение (KFC, Додо).
-- time.kind: "asap" («как можно скорее»), "relative" с minutes («через час» = 60), "clock" с hour и minute. «7 вечера», «кешкі 7» = hour 19, explicit_part = true. Просто «к 7»: hour 7, explicit_part false. day: 1 завтра, 2 послезавтра.
+- time.kind: "asap" («как можно скорее»), "relative" с minutes («через час» = 60), "clock" с hour и minute. «7 вечера», «кешкі 7» = hour 19, explicit_part = true. Просто «к 7»: hour 7, explicit_part false. day: 1 завтра, 2 послезавтра, -1 вчера. «Успеете за 15 минут?» = relative 15.
 - address: адрес как написал клиент. zone: "city" («в городе», «қалада») или "suburb" («за городом», Нур-Сити, Келешек, Заречный).
 - payment: cash, card, kaspi. fulfilment: delivery или pickup («сам заберу», «өзім аламын»).
 - options: номера, если клиент выбирает из списка («1 и 4», «второй»), и в контексте options_count > 0.
@@ -35,6 +35,9 @@ SYSTEM = f"""Ты модуль понимания сообщений для бо
 - «да», «беру», «иә», «жарайды»: accept. «нет», «не надо», «жоқ»: reject. «подтверждаю», «растаймын»: confirm и accept.
 - «дешевле», «арзанырақ»: cheaper. «другой вариант», «басқа»: other_option. «отмени всё»: clear. «позови человека»: operator.
 - «добавь», «ещё», «тағы»: add_to = true.
+- only = true, если клиент просит оставить только названное: «нет, только плов», «тек палау». Само блюдо пиши в dishes.
+- В одном сообщении могут быть и заказ, и вопрос («хочу плов, доставка платная?»): заполняй и dishes, и topic.
+- other_city: город, если просят доставить не в Актобе и не в его пригород («привезите в Алматы»). Это не unknown_restaurant.
 - company = true для офиса, коллег, банкета, дня рождения.
 - Короткий ответ трактуй по полю pending из контекста: pending "people" и «5» значит people = 5; pending "time" и «19» значит time clock 19; pending "address" значит, что всё сообщение адрес.
 
@@ -90,6 +93,9 @@ EXAMPLES: list[tuple[str, str, dict]] = [
     ("upsell", "не, не надо", {"lang": "ru", "intents": ["reject"]}),
     ("upsell", "иә, қоса беріңіз", {"lang": "kk", "intents": ["accept"]}),
     ("fulfilment", "привезите в Келешек, улица Достык 5, к восьми вечера, оплата каспи", {"lang": "ru", "fulfilment": "delivery", "zone": "suburb", "address": "Келешек, улица Достык 5", "time": {"kind": "clock", "hour": 20, "minute": 0, "explicit_part": True}, "payment": "kaspi"}),
+    ("", "хочу плов и лагман из Sarqyt, а доставка платная?", {"lang": "ru", "intents": ["order_dish", "question"], "restaurants": ["Sarqyt"], "topic": "delivery", "dishes": [{"query": "плов", "restaurant": "Sarqyt"}, {"query": "лагман", "restaurant": "Sarqyt"}]}),
+    ("upsell", "не, мне только донер и всё", {"lang": "ru", "intents": ["reject", "order_dish"], "only": True, "dishes": [{"query": "донер"}]}),
+    ("", "бешбармак в Астану привезёте?", {"lang": "ru", "intents": ["order_dish"], "fulfilment": "delivery", "other_city": "Астана", "dishes": [{"query": "бешбармак"}]}),
     ("fulfilment", "өзім барып аламын", {"lang": "kk", "fulfilment": "pickup"}),
     ("time", "минут через 40", {"lang": "ru", "time": {"kind": "relative", "minutes": 40}}),
     ("time", "ертең түскі бірге", {"lang": "kk", "time": {"kind": "clock", "hour": 13, "day": 1, "explicit_part": True}}),
@@ -137,5 +143,5 @@ def output_schema() -> dict:
         "payment": {"type": "string", "enum": ["", "cash", "card", "kaspi"]},
         "options": {"type": "array", "items": i},
         "topic": {"type": "string", "enum": list(TOPICS)},
-        "topic_dish": s, "ask": enum_list(EXCLUDES), "comment": s, "company": b, "add_to": b,
+        "topic_dish": s, "ask": enum_list(EXCLUDES), "comment": s, "company": b, "add_to": b, "only": b, "other_city": s,
     })

@@ -43,9 +43,10 @@ def test_time_is_not_mentioned_twice(chat):
 def test_free_delivery_hint(chat):
     chat.at("2026-12-28 13:47")
     chat("нас двое, хотим поесть на 6000, доставка в город", "без острого")
-    text = chat("берём")
+    chat("берём")
     total = sum(c["total"] for c in chat.last.cart)
     if total < 7000:
+        text = chat("к 19:00")
         assert "До бесплатной доставки не хватает" in text and "больше бюджета" in text
         chat("да")
         assert sum(c["total"] for c in chat.last.cart) >= 7000
@@ -55,11 +56,11 @@ def test_video_scenario(chat):
     """Сценарий из docs/VIDEO_SCRIPT.md: ровно те сообщения, которые снимаем в WhatsApp."""
     chat.at("2026-12-28 17:30")
     chat("Хочу азиатское на двоих до 7000", "а без острого?")
-    text = chat("беру, доставка в городе")
-    assert "До бесплатной доставки не хватает 340 ₸. Добавить Лепешка (160 г) за 350 ₸? Получится 7 010 ₸" in text
-    chat("да", "Абая 10, кв 5")
+    assert "К какому времени" in chat("беру, доставка в городе")
     assert "60 минут" in chat("через 10 минут") and "18:30" in chat.last.text
-    text = chat("да", "каспи")
+    text = chat("да")
+    assert "До бесплатной доставки не хватает 340 ₸. Добавить Лепешка (160 г) за 350 ₸? Получится 7 010 ₸" in text
+    text = chat("да", "Абая 10, кв 5", "каспи")
     assert "Доставка (город): Абая 10, кв 5" in text and "7 010 ₸" in text and "без острого" in text
     assert "передан оператору" in chat("подтверждаю")
 

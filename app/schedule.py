@@ -115,6 +115,13 @@ class Schedule:
         assert best is not None
         return best
 
+    def latest_before(self, restaurant: str, fulfilment: str, at: datetime, now: datetime,
+                      branch: BranchInfo | None = None) -> datetime | None:
+        """Последнее удобное время до at: за полчаса до конца смены."""
+        ends = [w.end - timedelta(minutes=30) for w in self.windows(restaurant, fulfilment, now, branch)
+                if (slot := self._earliest_in(w, now)) is not None and slot <= w.end - timedelta(minutes=30) < at]
+        return max(ends, default=None)
+
     def check(self, restaurant: str, fulfilment: str, at: datetime, now: datetime,
               branch: BranchInfo | None = None) -> SlotCheck:
         if at > now + timedelta(days=MAX_DAYS_AHEAD):

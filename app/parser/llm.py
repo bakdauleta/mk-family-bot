@@ -10,7 +10,7 @@ import httpx
 
 from ..config import Settings
 from .prompt import output_schema, system_prompt
-from .rules import RuleParser
+from .rules import ASK_TOPICS, RuleParser
 from .schema import Context, Parsed
 
 log = logging.getLogger("mk.parser")
@@ -183,8 +183,15 @@ def merge(smart: Parsed, ruled: Parsed, ctx: Context) -> Parsed:
         smart.people = ruled.people
     if not smart.budget and ruled.budget and not smart.address:
         smart.budget, smart.budget_per_person = ruled.budget, ruled.budget_per_person
-    if not smart.time.kind and ruled.time.kind:
+    if not smart.time.kind and ruled.time.kind or ruled.time.day < 0:
         smart.time = ruled.time
+    smart.only = smart.only or ruled.only
+    if ruled.other_city:
+        smart.other_city = ruled.other_city
+    if smart.other_city and not smart.dishes and ruled.dishes:
+        smart.dishes = ruled.dishes
+    if smart.other_city and not ruled.unknown_restaurant:
+        smart.unknown_restaurant = ""  # «в Алматы» это город, а не ресторан
     if not smart.payment:
         smart.payment = ruled.payment
     if not smart.options and ruled.options:
@@ -198,6 +205,8 @@ def merge(smart: Parsed, ruled: Parsed, ctx: Context) -> Parsed:
     if smart.ask and not smart.topic_dish and not smart.dishes:
         smart.topic_dish = ruled.topic_dish
     smart.exclude = list(dict.fromkeys(smart.exclude + ruled.exclude))
+    if smart.topic in ASK_TOPICS and not ruled.dishes:
+        smart.dishes = []  # «сколько стоит плов?»: вопрос о блюде сам по себе не заказ
     if smart.topic and "question" not in smart.intents:
         smart.add("question")
     if smart.dishes and not smart.has("order_dish", "replace_dish", "question"):

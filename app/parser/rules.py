@@ -7,11 +7,12 @@
 from __future__ import annotations
 
 import re
+import threading
 
 from rapidfuzz import fuzz, process
 
 from ..menu import PROTEIN_WORDS, ROLE_WORDS, Catalog
-from ..text import KZ_LETTERS, fold, norm, replace_number_words, words
+from ..text import KZ_LETTERS, fold, norm, replace_number_words, stem, words
 from .schema import AFSONA_ANY, Context, Dish, Parsed, TimeRef
 
 # ---------- язык ----------
@@ -21,7 +22,7 @@ KZ_WORDS = set(
     "косыныз косшы тагы жане мен бен ушин емес ащы ащысыз ащысы калаймын калаймыз жегим келеди келип тур усыныныз тандап "
     "арзан арзанырак кымбат мейрамхана мекенжай колма кол картамен толем толеймин тапсырыс дейин тенге бесеумиз "
     "екеумиз ушеумиз тортеумиз жарайды дурыс растаймын барибир ет етсиз сутсиз балык тауык казакша казак улттык калада кала "
-    "ишинде сыртында мын жуз екеуге ма ба ме бе пе сол осы бул кай кайсы ашыксыз ашыксыздар балаларга косыныз етсыз".split()
+    "тек гана ишинде сыртында мын жуз екеуге ма ба ме бе пе сол осы бул кай кайсы ашыксыз ашыксыздар балаларга косыныз етсыз".split()
 )
 RU_WORDS = set(
     "хочу хотим нужно нужен есть на с без и или закажу заказать можно сколько стоит какой какая какие где когда доставка "
@@ -56,6 +57,18 @@ FOREIGN_BRANDS = re.compile(
     r"\b(kfc|кфс|кфц|макдон\w*|mcdonald\w*|бургер\s*кинг\w*|burger\s*king|додо(\s*пицц\w*)?|dodo|хардис\w*|hardee\w*|старбакс\w*|"
     r"starbucks|сабвей|subway|папа\s*джонс|i\s*am|домино\w*)\b"
 )
+
+# Города, куда группа не доставляет. Названия показываем в именительном падеже
+OTHER_CITIES = {
+    r"алмат[ыуе]": "Алматы", r"астан[ауе]": "Астана", r"шымкент[еа]?": "Шымкент", r"караганд[аеу]": "Караганда", r"атырау": "Атырау", r"актау": "Актау",
+    r"уральск[еа]?|орал": "Уральск", r"костана[йе]|костаная": "Костанай", r"кызылорд[аеу]": "Кызылорда", r"тараз[еа]?": "Тараз", r"павлодар[еа]?": "Павлодар",
+    r"семе[йе]": "Семей", r"туркестан[еа]?": "Туркестан", r"хромтау": "Хромтау", r"кандыагаш[еа]?": "Кандыагаш", r"москв[ауе]": "Москва", r"оренбург[еа]?": "Оренбург",
+}
+_CITY = "|".join(OTHER_CITIES)
+OTHER_CITY = re.compile(rf"(?<!как )\b(?:в|во|до)\s+(?:г\.?\s*|город\s+)?(?P<a>{_CITY})\b(?!\s*,?\s*(?:д\.?\s*)?\d)|\b(?P<b>{_CITY})\s*-?\s*(?:га|ге|ка|ке)\b")
+CITY_FIRST = re.compile(rf"^\s*(?:г\.?\s*|город\s+)?(?P<a>{_CITY})\s*(?:,|$)")
+NOT_SOLD = re.compile(r"\b(пив[оауе]|вин[оау]|водк[аиу]|коньяк\w*|виски|шампанск\w+|алкогол\w*)\b")
+ONLY = re.compile(r"\b(?:только|лишь|тек)\b(?!\s+(?:без|вместо|если|мне|я|для|не|бы|что|с\s+\d|к\s+\d|в\s+\d|после|завтра|самовывоз|доставк))|\bгана\b")
 
 CUISINES: list[tuple[str, str]] = [
     (r"паназиат\w*|азиат\w*|азиялык|азия\w*|китайск\w*|корейск\w*|тайск\w*|кытай\s+та\w+|корей\s+та\w+", "asian"),
@@ -121,6 +134,10 @@ ORDER_VERB = re.compile(
 )
 ADD_VERB = re.compile(r"\b(добав\w*|еще|плюс|и еще|также|кос\w*|тагы|прибав\w*|докин\w*)\b")
 
+ASK_TOPICS = ("composition", "spicy", "price", "portion", "halal")  # вопросы, в которых называют блюдо, но ещё не заказывают
+ASKED = "\ue000"  # метка на месте вопроса: по ней видно, какое блюдо в вопросе, а какое в заказе
+STRONG_ORDER = re.compile(r"\b(хочу|хотим|беру|берем|возьм\w*|закаж\w*|заказыва\w*|дай\w*|добав\w*|буду|будем|аламын|аламыз|керек|косыныз|косшы)\b(?!\s+(?:узнать|спросить|уточнить))")
+
 ACCEPT_WORDS = set(
     "да ага угу ок окей хорошо давай давайте беру берем возьму возьмем согласен согласна согласны подходит годится отлично супер "
     "пойдет конечно можно добавь добавьте добавляй добавляйте ия иа жарайды болады макул аламын аламыз алайык косыныз косшы кос "
@@ -180,6 +197,8 @@ class RuleParser:
     def __init__(self, catalog: Catalog):
         self.catalog = catalog
         self._fixes: dict[str, str] = {}
+        self._asking = False
+        self._lock = threading.Lock()  # разбор один на всех гостей, а по ходу он хранит пометки о сообщении
 
     def _spellfix(self, word: str) -> str:
         if word not in self._fixes:
@@ -195,6 +214,10 @@ class RuleParser:
 
     # ---------- вход ----------
     def parse(self, text: str, ctx: Context) -> Parsed:
+        with self._lock:
+            return self._parse(text, ctx)
+
+    def _parse(self, text: str, ctx: Context) -> Parsed:
         p = Parsed(source="rules")
         raw = " ".join(text.split())
         low = replace_number_words(raw)
@@ -218,7 +241,8 @@ class RuleParser:
             p.add("reject")
             p.sure = True
             return p.clean()
-        if ctx.pending == "address" and self._looks_like_address(raw, t):
+        t = self._other_city(t, p, ctx)
+        if ctx.pending == "address" and not p.other_city and self._looks_like_address(raw, t):
             return self._address_answer(raw, t, p, ctx)
 
         if m := re.search(r"\b(и\s+)?((по|на)звон\w*|набер\w+|не\s+звон\w*|домофон\w*|остав\w+\s+(у|возле|перед)|сдач\w*|прибор\w*|салфетк\w*|"
@@ -240,6 +264,15 @@ class RuleParser:
         self._finish(plain, leftover, p, ctx)
         self._ask_with_limits(raw, plain, p)
         return p.clean()
+
+    @staticmethod
+    def _other_city(t: str, p: Parsed, ctx: Context) -> str:
+        m = OTHER_CITY.search(t) or (CITY_FIRST.search(t) if ctx.pending in ("address", "zone") else None)
+        if not m:
+            return t
+        word = m["a"] or m.groupdict().get("b") or ""
+        p.other_city = next(name for pattern, name in OTHER_CITIES.items() if re.fullmatch(pattern, word))
+        return t[: m.start()] + " " + t[m.end():]
 
     # ---------- язык ----------
     @staticmethod
@@ -291,13 +324,13 @@ class RuleParser:
             if m:
                 p.topic = topic
                 p.add("question")
-                return t[: m.start()] + " " + t[m.end():]
+                return t[: m.start()] + (f" {ASKED} " if topic in ASK_TOPICS else " ") + t[m.end():]
         if re.search(r"\b(без|не)\s*остр", t):
             return t
         if re.search(r"\b(это|он|она|они|оно|блюдо)?\s*остр\w+\s*(ли)?\s*\?", t) or re.search(r"остр\w+\s+ли\b|а[щш]ы\s+ма\b", t):
             p.topic = "spicy"
             p.add("question")
-            t = re.sub(r"\b(это\s+)?остр\w+(\s+ли)?|а[щш]ы\s+ма\b", " ", t)
+            t = re.sub(r"\b(это\s+)?остр\w+(\s+ли)?|а[щш]ы\s+ма\b", f" {ASKED} ", t, count=1)
         return t
 
     def _simple_intents(self, t: str, plain: str, p: Parsed, ctx: Context) -> str:
@@ -360,13 +393,15 @@ class RuleParser:
             shown = re.search(re.escape(m.group(0).strip()), fold(raw))
             p.unknown_restaurant = raw[shown.start(): shown.end()] if shown and len(fold(raw)) == len(raw) else m.group(0).strip()
             t = re.sub(r"\b(из|в|с)?\s*" + re.escape(m.group(0)), " ", t)
-        elif not p.restaurants:
+        elif not p.restaurants and not p.other_city:
             m2 = re.search(r"(?:[Ии]з|[Вв]|[Рр]есторан\w*|[Кк]афе)\s+(?:ресторана\s+|кафе\s+)?[«\"]?([A-ZА-ЯЁ][\w'’]{2,}(?:\s[A-ZА-ЯЁ][\w'’]+)?)", raw)
             if m2 and raw != raw.upper():
                 name = m2.group(1)
                 toks = norm(name).split()
                 skip = {"актобе", "нур", "келешек", "заречный", "заречном", "керуен", "keruen", "казахстане", "трц", "городе"}
-                if toks and not any(self.catalog.knows(w) for w in toks) and not set(toks) & skip:
+                if toks and re.fullmatch(_CITY, toks[0]):
+                    t = t.replace(fold(name), " ")
+                elif toks and not any(self.catalog.knows(w) for w in toks) and not set(toks) & skip:
                     p.unknown_restaurant = name
                     t = t.replace(fold(name), " ")
         return t
@@ -480,9 +515,16 @@ class RuleParser:
         elif m := re.search(r"\b(на\s+)?(завтра(?!к)\w*|ертен\w*)\b", t):
             tr.day = 1
             cut(m)
+        elif m := re.search(r"(?<!как )\b(?:на\s+)?(?:поза)?вчера\b|\bкеше\b", t):
+            asked = re.search(r"\bна\s+(поза)?вчера\b|достав|привез|самовывоз|жеткиз|\d[:.]\d\d|\b[вк]\s+\d", t) or pend
+            if asked and not re.search(r"\b(ел[аи]?|заказ(ыв)?ал[аи]?|брал[аи]?|был[аи]?|же[дг]\w*|алды\w*)\b", t):  # «вчера ел плов» это рассказ
+                tr.day = -1
+            cut(m)
         elif m := re.search(r"\b(сегодня|бугин\w*)\b", t):
             cut(m)
         rel = [
+            (r"(?:за|в\s+течени[еи])\s+(\d+)\s*мин\w*", lambda m: int(m[1])), (r"(\d+)\s*минут(?:та|\s+ишинде)\b", lambda m: int(m[1])),
+            (r"\bза\s+(?:полчаса|пол\s+часа)", lambda m: 30), (r"жарты\s+сагат(?:та|\s+ишинде)\b", lambda m: 30),
             (r"через\s+(\d+)\s*(?:мин\w*|м\b)", lambda m: int(m[1])), (r"через\s+(\d+)\s*(?:час\w*|ч\b)", lambda m: int(m[1]) * 60),
             (r"через\s+полчаса|через\s+пол\s+часа", lambda m: 30), (r"через\s+полтора\s+часа", lambda m: 90),
             (r"через\s+пару\s+часов", lambda m: 120), (r"через\s+час(ик|ок)?\b", lambda m: 60),
@@ -543,7 +585,8 @@ class RuleParser:
                 return " "
         asap = r"как\s+можно\s+(скорее|быстрее|раньше)|поскорее|побыстрее|быстрее|на\s+ближайш\w+(\s+врем\w+)?|ближайш\w+(\s+врем\w+)?|срочно|asap|" \
                r"по\s+готовности|как\s+будет\s+готов\w*|жакын\s+уакыт\w*|тезирек|мумкиндигинше\s+тез"
-        now_words = r"\bсейчас\b|\bпрямо\s+сейчас\b|\bказир\b|\bтез\b|\bсразу\b"
+        asap += r"|\bпрямо\s+сейчас\b|\bсейчас\s+же\b|\bдал\s+казир\b"
+        now_words = r"\bсейчас\b|\bказир\b|\bтез\b|\bсразу\b"
         if m := re.search(asap, t):
             tr.kind = "asap"
             cut(m)
@@ -678,7 +721,7 @@ class RuleParser:
         # адрес берём из исходного текста, чтобы сохранить написание
         chunks = [c.strip() for c in re.split(r"[,;\n]", raw) if c.strip()]
         addr = []
-        about_delivery = bool(re.search(r"доставк|достав\w|город|привез|жеткиз|калад|кала ", fold(raw))) or ctx.pending in ("fulfilment", "zone")
+        about_delivery = bool(re.search(r"доставк|достав\w|город|привез|жеткиз|калад|кала ", fold(raw))) or ctx.pending in ("fulfilment", "zone", "time", "time_suggest", "upsell")
         about_delivery = about_delivery or bool(re.search(r"\b(кв|квартира|офис|подъезд|пэтер)\.?\s*\d", fold(raw)))  # «Абая 10, кв 5»
         for c in chunks:
             fc = fold(c)
@@ -703,7 +746,7 @@ class RuleParser:
                 t = t[: t.find(fold(m[0])[:6])] if fold(m[0])[:6] in t else t
 
         if p.topic not in ("delivery", "min_time"):
-            if has(r"\bсамовывоз\w*|\b(сам|сами|сама)\s+(за)?бер\w+|\bзабер\w+(\s+сам\w*)?|\bзаед\w+|\bподъед\w+|\bприед\w+|\bподойд\w+|\bзайд\w+|\bс\s+собой|\bнавынос|\bозим\s+ал\w*|\bозимиз\s+ал\w*|\bалып\s+кет\w*|\bкелип\s+ал\w*|\bоз\w*\s+алып\w*"):
+            if has(r"\bсамовывоз\w*|\b(сам|сами|сама)\s+(за)?бер\w+|\bзабер\w+(\s+сам\w*)?|\bзабрать(\s+сам\w*)?|\bзаед\w+|\bподъед\w+|\bприед\w+|\bподойд\w+|\bзайд\w+|\bс\s+собой|\bнавынос|\bозим\s+ал\w*|\bозимиз\s+ал\w*|\bалып\s+кет\w*|\bкелип\s+ал\w*|\bоз\w*\s+алып\w*"):
                 p.fulfilment = "pickup"
             elif has(r"\bдоставк\w*|\bдостав\w+|\bпривез\w+|\bжеткиз\w*|\bкурьер\w*|\bна\s+дом\b"):
                 p.fulfilment = "delivery"
@@ -814,6 +857,13 @@ class RuleParser:
                 p.people = 0
 
     # ---------- блюда ----------
+    def _count_first(self, seg: str, exact: list) -> bool:
+        """Число стоит перед блюдом и не входит в его название («4 сыра», «2 персоны»)."""
+        m = re.search(r"\b(\d{1,4})\s+([а-я]{3,})", seg)
+        if not m or self.catalog.query_tokens(seg[: m.start()]) or re.search(r"\b(на|для|за|номер|комбо|сет)\s*$", seg[: m.start()]):
+            return False
+        return not any((m[1], stem(m[2])) in zip(i.name_tokens, map(stem, i.name_tokens[1:])) for i, _ in exact)
+
     def _segment_dish(self, seg: str, p: Parsed, ctx: Context) -> tuple[Dish | None, bool]:
         """Возвращает (блюдо, найдено ли оно в меню)."""
         rest = ""
@@ -823,13 +873,13 @@ class RuleParser:
         qty = 0
         exact = self.catalog.search(seg)
         digits = re.findall(r"\b\d+\b", seg)
-        if digits and not (exact and exact[0][1] >= 0.99 and digits[0] in exact[0][0].name_tokens):
+        if self._count_first(seg, exact) or digits and not (exact and exact[0][1] >= 0.99 and digits[0] in exact[0][0].name_tokens):
             if m := re.search(r"(?:^|\s)(\d{1,4})\s*(?:x|х|шт\w*|порци\w*|дана|штук\w*)?\b", seg):
                 qty = int(m[1])
                 seg = seg[: m.start()] + " " + seg[m.end():]
             seg = re.sub(r"\b\d+\b", " ", seg)
         toks = self.catalog.query_tokens(seg)
-        toks = [w for w in toks if self.catalog.knows(w) or not re.search(r"(ть|ться|ти|чь)$", w)]  # глаголы не блюда
+        toks = [w for w in toks if self.catalog.knows(w) or not re.search(r"(ть|ться|ти|чь|етесь|итесь|аете|ляете)$", w)]  # глаголы не блюда
         toks = [w for w in toks if w not in ACCEPT_WORDS and w not in KZ_WORDS or self.catalog.knows(w) and len(w) > 3 or w in ROLE_WORDS]
         if not toks:
             return None, False
@@ -840,7 +890,7 @@ class RuleParser:
     def _dishes(self, t: str, plain: str, p: Parsed, ctx: Context) -> list[str]:
         """Находит блюда в том, что осталось от сообщения. Возвращает неразобранные куски."""
         leftover: list[str] = []
-        t = t.replace("?", " ").replace("!", " ")
+        t = t.replace("?", " , ").replace("!", " , ")
         if p.options and not re.search(r"[а-я]{4,}", re.sub(r"\b(номер|вариант|перв|втор|трет|четв|пят|шест|бирин|екинш|ушинш)\w*", "", t)):
             return leftover
         # замена и удаление
@@ -890,15 +940,26 @@ class RuleParser:
 
         p.add_to = bool(ADD_VERB.search(t) or ADD_VERB.search(plain))
         verb = bool(ORDER_VERB.search(t)) or bool(ORDER_VERB.search(plain))
+        about = p.topic in ASK_TOPICS
+        seen_mark = False  # вопрос в сообщении уже встретился
         for chunk in re.split(r"[,;\n+]|(?<=\D)\.(?=\D)", t):
             if not chunk.strip():
                 continue
+            strong, marked = bool(STRONG_ORDER.search(chunk)), ASKED in chunk
             whole = re.sub(r"@\d+@", " ", chunk)
             hit = self.catalog.search(re.sub(r"^\s*\d+\s", " ", whole))
             parts = [chunk]
             if not (hit and hit[0][1] >= 0.95 and len(self.catalog.query_tokens(whole)) >= 2 and " и " in whole):
                 parts = re.split(r"\s(?:и|жане|тагы|еще|плюс|а также|потом|мен|бен|пен)\s(?!\s*с\s)", chunk)
+            tail = next((s.split(ASKED, 1)[1] for s in parts if ASKED in s), "")
             for seg in parts:
+                if not about or ASKED not in t:
+                    self._asking = about
+                elif marked:  # «хочу плов и сколько стоит айран»: плов в заказ, айран в вопрос
+                    self._asking = seen_mark or ASKED in seg or not (strong and re.search(r"[а-я]{3}", tail))
+                else:  # блюда до вопроса заказаны, после вопроса только со словом «дайте»
+                    self._asking = seen_mark and not strong
+                seen_mark = seen_mark or ASKED in seg
                 dish, ok = self._segment_dish(seg, p, ctx)
                 if dish is None:
                     continue
@@ -910,16 +971,25 @@ class RuleParser:
                 known_part = [w for w in toks if self.catalog.knows(w)]
                 if known_part and len(toks) <= 5:
                     self._add_dish(dish, p)
+                elif (dish.qty and len(toks) == 1 and ctx.pending != "address" or NOT_SOLD.search(" ".join(toks))) and not p.comment:  # «два пива»: скажем, что этого нет
+                    self._add_dish(dish, p)
                 elif verb and len(toks) <= 3 and not p.has("greeting", "thanks") and not (p.people or p.budget or p.cuisines or p.comment):
                     self._add_dish(dish, p)
                     leftover.append(dish.query)
                 else:
                     leftover.append(dish.query)
+        if about and ASKED in t and p.dishes and not p.topic_dish:
+            general = p.topic == "halal" and re.search(r"\b(у\s+вас|сизде\w*|все)\b", t)
+            if STRONG_ORDER.search(t):  # «хочу плов, он острый?»: и отвечаем, и добавляем
+                p.topic_dish = p.dishes[-1].query
+            elif not general:  # «плов чайханский, сколько стоит?»: это только вопрос
+                p.topic_dish, p.dishes = p.dishes[0].query, []
+                p.intents.remove("order_dish")
         return leftover
 
     def _add_dish(self, dish: Dish, p: Parsed) -> None:
         toks = dish.query.split()
-        if p.topic in ("composition", "spicy", "price", "portion", "halal"):
+        if self._asking:
             p.topic_dish = p.topic_dish or dish.query
             if dish.restaurant and dish.restaurant not in p.restaurants:
                 p.restaurants.append(dish.restaurant)
@@ -949,7 +1019,9 @@ class RuleParser:
             p.add("accept")  # «беру, доставка в городе»
         if p.has("other_option", "cheaper") and p.has("reject"):
             p.intents.remove("reject")
-        if p.has("reject") and (p.has("order_dish", "remove_dish", "replace_dish") or p.exclude):
+        p.only = bool(p.dishes and not p.add_to and not p.remove and ONLY.search(plain))
+        refused_upsell = ctx.pending == "upsell" and p.has("order_dish") and not p.add_to  # «нет, только плов»
+        if p.has("reject") and not refused_upsell and (p.has("order_dish", "remove_dish", "replace_dish") or p.exclude):
             p.intents.remove("reject")
         if re.search(r"\bбот\b|погод\w*|анекдот\w*|стих\w*|президент\w*|курс\s+доллар\w*|реши\s", plain) and not p.has("question", "order_dish"):
             p.add("offtopic")

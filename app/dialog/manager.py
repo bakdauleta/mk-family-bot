@@ -49,6 +49,16 @@ class TurnResult:
     needs_operator: bool = False
 
 
+@dataclass
+class TimeProblem:
+    """К этому времени заказ не отдать: причина, ресторан и ближайшее возможное время."""
+
+    at: datetime
+    reason: str
+    rest: str
+    near: datetime
+
+
 class Dialog:
     def __init__(self, catalog: Catalog, schedule: Schedule, delivery: Delivery, recommender: Recommender):
         self.catalog = catalog
@@ -71,8 +81,7 @@ class _Turn:
         self.order_time: datetime | None = None
         self.needs_operator = False
         self.cart_changed = False
-        self._too_soon = ""  # «через 10 минут»: ответ про минимум 60 минут
-        self._time_answered = False  # про время уже сказано при проверке графика
+        self._time_answered = False  # названное время в этом ходе уже проверено
         self.sections_before = [x.model_copy(deep=True) for x in st.sections]
 
     # ---------- помощники ----------
@@ -123,8 +132,7 @@ class _Turn:
             self._run()
         except _Done:
             pass
-        if self._too_soon and not self._time_answered:
-            self.out.insert(0, self._too_soon)
+        self._early_time()
         text = "\n\n".join(x for x in self.out if x)
         self.st.last_bot = text[-400:]
         return TurnResult(text, self.st, self.orders, self.order_time, self.needs_operator)
@@ -158,13 +166,21 @@ class _Turn:
             self.say("unknown_rest", q=p.unknown_restaurant, names=", ".join(self.catalog.restaurants))
             if not self._has_request():
                 return self.resume(soft=True)
+        if p.other_city:
+            d = self.d.delivery
+            self.say("other_city", city=p.other_city, suburbs=", ".join(s for s in d.suburbs if s != "пригород"))
+            p.address, p.zone, p.fulfilment = "", "", ""
+            if not self._has_request():
+                return self.resume(soft=True)
+        slots: bool | None = None
         if p.has("question") and p.topic:
-            changed = self._merge_checkout()
+            slots = self._merge_checkout()
             if p.ask and (p.exclude or p.allergy):  # «у меня аллергия на молоко, можно мне…?»: запоминаем и отвечаем
                 self._merge_prefs()
             if self._answer(p.topic):
-                return self.resume(soft=True)
-            if changed and not p.dishes:
+                if not self._asked_more():
+                    return self.resume(soft=True)
+            elif slots and not p.dishes:
                 return self.next()
 
         if not self._has_request() and not p.has("accept", "reject", "confirm", "show_cart"):
@@ -183,7 +199,7 @@ class _Turn:
         if self._has_request():
             st.fails = 0
         browse = self._merge_prefs()
-        slots = self._merge_checkout()
+        slots = self._merge_checkout() if slots is None else slots
 
         if p.has("show_cart") and not p.dishes and not p.remove:
             if st.carts:
@@ -238,11 +254,11 @@ class _Turn:
         if st.pending == "time_suggest" and not slots:
             if p.has("accept", "confirm"):
                 st.time_iso, st.time_checked = st.suggested_iso, False
-                st.suggested_iso = ""
+                st.suggested_iso = st.asked_iso = ""
                 return self.next()
             if p.has("reject"):
-                st.suggested_iso, st.time_iso, st.pending = "", "", "time"
-                return self.next()
+                st.suggested_iso, st.asked_iso, st.time_iso, st.pending = "", "", "", "time"
+                return self.say("ask_time", when=when(self.lang, self._common_earliest(), self.now)) if st.fulfilment and st.carts else self.next()
         if st.pending == "confirm" and p.has("accept", "confirm") and not slots and not browse:
             return self._place_order()
         if st.pending == "confirm" and p.has("reject") and not slots:
@@ -279,6 +295,16 @@ class _Turn:
         if st.pending:
             return self.resume(retry=True)
         self.say("fallback")
+
+    def _asked_more(self) -> bool:
+        """«Хочу плов, доставка платная?»: после ответа на вопрос нужно обработать и сам заказ."""
+        p = self.p
+        if p.topic in ("composition", "spicy", "price", "portion"):
+            return bool(p.dishes) and p.has("order_dish")
+        if p.topic in ("menu", "booking", "order_status", "who_are_you"):
+            return bool(p.dishes or p.remove)
+        return bool(p.dishes or p.remove or p.people or p.budget or p.cuisines or p.exclude or p.options
+                    or [w for w in p.want if w != "no_preference"])
 
     def _has_request(self) -> bool:
         p = self.p
@@ -353,6 +379,7 @@ class _Turn:
         if p.fulfilment and p.fulfilment != st.fulfilment:
             st.fulfilment, changed = p.fulfilment, True
             st.time_checked = False
+            self._retry_asked_time()
         if p.zone and p.zone != st.zone:
             st.zone, changed = p.zone, True
             if not st.fulfilment:
@@ -372,6 +399,8 @@ class _Turn:
         if p.time.kind:
             self._take_time(p.time)
             changed = True
+        elif p.time.day < 0:
+            self.say("time_yesterday")
         elif p.time.day:
             st.day_hint, st.time_iso, changed = p.time.day, "", True
         if st.pending == "branch" and p.options:
@@ -390,6 +419,7 @@ class _Turn:
 
     def _acknowledge(self) -> None:
         """Корзины ещё нет, а клиент уже назвал адрес или время: подтверждаем, что запомнили."""
+        self._early_time()  # невозможное время не подтверждаем
         st, p, what = self.st, self.p, []
         words = {"ru": ("доставка", "самовывоз"), "kk": ("жеткізу", "өзі алып кетеді")}[self.lang]
         if p.fulfilment:
@@ -657,8 +687,57 @@ class _Turn:
     def _snapshot(self) -> dict[str, list[Line]]:
         return {r: [x.model_copy() for x in v] for r, v in self.st.carts.items()}
 
+    def _keep_only(self) -> bool:
+        """«Нет, только плов»: плов уже в заказе, второй не добавляем, а лишнее убираем."""
+        st, p = self.st, self.p
+        refused = st.pending == "upsell" and p.has("reject")
+        if not p.dishes or p.remove or p.add_to or not (p.only or refused):
+            return False
+        from_set = not st.carts and bool(st.props)
+        pool = {st.props[st.cur].restaurant: st.props[st.cur].lines} if from_set else st.carts
+        if not pool:
+            return False
+        keep: dict[str, int] = {}
+        for d in p.dishes:
+            found = {i.id for i, _ in self.catalog.search(d.query, [d.restaurant] if d.restaurant in pool else list(pool))}
+            hits = [x for lines in pool.values() for x in lines if x.item_id in found]
+            if not hits:
+                return False  # такого в заказе ещё нет: это новое блюдо
+            keep.update({x.item_id: d.qty or x.qty for x in hits})
+        if from_set:
+            self._accept_proposal(quiet=True)
+        before = self._snapshot()
+        gone = [x for lines in st.carts.values() for x in lines if p.only and x.item_id not in keep]
+        for rest in list(st.carts):
+            st.carts[rest] = [x for x in st.carts[rest] if x not in gone]
+            for x in st.carts[rest]:
+                x.qty = keep.get(x.item_id, x.qty)
+            if not st.carts[rest]:
+                del st.carts[rest]
+                st.origin.pop(rest, None)
+        if st.upsell:
+            st.declined.append(st.upsell.item_id)
+        st.declined += [x.item_id for x in gone if x.item_id not in st.declined]
+        st.upsell, st.upsell_done, st.pending, st.sections, st.props = None, True, "", [], []
+        left = [x for lines in st.carts.values() for x in lines]
+        st.last_items = [x.item_id for x in left]
+        if gone:
+            self.say("removed", items=self.names(gone))
+        if p.only:
+            self.say("kept_only", items=self.names(left))
+        elif self._snapshot() != before:
+            self.say("changed", items=self.names([x for x in left if x.item_id in keep]))
+        else:
+            self.say("upsell_no")
+        if from_set or self._snapshot() != before:
+            self.cart_changed, st.time_checked = True, False
+            self._check_budget(before)
+        return True
+
     def _handle_dishes(self) -> None:
         st, p = self.st, self.p
+        if self._keep_only():
+            return
         if st.props and (p.add_to or p.remove or p.has("accept", "set_qty")) and st.pending in ("proposal", "low_budget", "choice"):
             self._accept_proposal(quiet=True)
         elif st.props and p.dishes:
@@ -821,14 +900,22 @@ class _Turn:
         if not found:
             parts = [t for t in cat.query_tokens(dish.query) if cat.knows(t)]
             similar = []
+            sub = cat.substitute(dish.query)
+            if sub and len(norm(dish.query).split()) == len(norm(sub[0]).split()):
+                parts = []  # «хот-дог»: предлагаем близкое по смыслу, а не «Латте hot»
             for t in parts:
                 similar = [i for i, _ in cat.search(t, near or None)] or [i for i, _ in cat.search(t)]
                 if similar:
                     break
             if similar:
                 st.sections.append(self._section(tr(self.lang, "not_found_near", q=shown_q), dish.qty, similar))
+            elif sub and len(p.dishes) == 1:  # «пиво»: честно говорим «нет» и показываем, что есть
+                sec = self._section("", 0, sub[1])
+                head = tr(self.lang, "not_found_sub", q=sub[0])
+                st.sections.append(Section(query=head, qty=dish.qty, item_ids=sec.item_ids[:4]))
+                self._hidden = 0
             else:
-                self.say("not_found", q=shown_q)
+                self.say("not_found", q=sub[0] if sub else shown_q)
             return None
 
         items = [i for i, _ in found]
@@ -1023,13 +1110,13 @@ class _Turn:
     # ---------- время ----------
     def _take_time(self, t: TimeRef) -> None:
         st = self.st
-        st.time_checked, st.suggested_iso, st.time_asap = False, "", False
+        st.time_checked, st.suggested_iso, st.asked_iso, st.time_asap = False, "", "", False
         if t.kind == "asap":
             st.time_asap, st.time_iso = True, ""
             return
         if t.kind == "relative":
             st.time_iso = (self.now + timedelta(minutes=t.minutes)).isoformat()
-            return self._check_soon()
+            return
         day = t.day or st.day_hint
         base = self.now.replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=day)
 
@@ -1050,34 +1137,123 @@ class _Turn:
         # сегодня берём ближайшее будущее время, как сказано; «завтра в 7» двусмысленно, поэтому смотрим на часы работы
         st.time_iso = ((good if day else []) or future or options)[0].isoformat()
         st.day_hint = 0
-        self._check_soon()
 
-    def _check_soon(self) -> None:
-        """«Привезите через 10 минут»: честно отвечаем сразу, даже если блюдо и способ ещё не выбраны."""
-        at, mins = datetime.fromisoformat(self.st.time_iso), self.d.schedule.min_minutes
-        if self.now < at < self.now + timedelta(minutes=mins):
-            asked = when(self.lang, at, self.now)
-            self._too_soon = tr(self.lang, "time_min", asked=asked[0].upper() + asked[1:], mins=mins,
-                                when=when(self.lang, round_up(self.now + timedelta(minutes=mins)), self.now))
+    def _time_scope(self) -> tuple[list[str], bool]:
+        """Рестораны, по которым проверяем время, и должны ли успеть все сразу или хватит любого."""
+        st = self.st
+        if st.carts:
+            return list(st.carts), True
+        if st.props:
+            return [st.props[st.cur].restaurant], True
+        named = [n for r in (st.restaurants or self.p.restaurants) for n in (AFSONAS if r == AFSONA_ANY else [r])]
+        rests = list(dict.fromkeys(self.item(i).restaurant for s in st.sections for i in s.item_ids)) or named or list(self.catalog.restaurants)
+        return rests, len(rests) == 1
+
+    def _time_problem(self) -> TimeProblem | None:
+        """Почему к названному времени не успеть и какое время ближайшее. None, если успеваем."""
+        st, sch = self.st, self.d.schedule
+        at = datetime.fromisoformat(st.time_iso)
+        rests, every = self._time_scope()
+        fails: list[tuple[str, str, str]] = []
+        for way in [st.fulfilment] if st.fulfilment else ["delivery", "pickup"]:
+            checks = [(r, sch.check(r, way, at, self.now, self._branch_obj(r))) for r in rests]
+            bad = [(r, c) for r, c in checks if not c.ok]
+            if not bad or not every and len(bad) < len(checks):
+                if fails and self.p.time.kind:  # доставки уже нет, но забрать можно
+                    self.say("time_pickup_only", asked=when(self.lang, at, self.now), dhours=f"{sch.delivery_opens}–{sch.delivery_closes}")
+                return None
+            fails.append((way, bad[0][0], bad[0][1].reason))
+        way, rest, reason = fails[0]
+        if not every and reason in ("closed", "delivery_closed"):
+            reason = "delivery_closed" if st.fulfilment == "delivery" else "all_closed"
+        return TimeProblem(at, reason, rest, self._nearest(rests, way, at, every))
+
+    def _nearest(self, rests: list[str], way: str, at: datetime, every: bool = True) -> datetime:
+        """Ближайшее к просьбе возможное время. Просят в 00:30, а доставка до 24:00: лучше сегодня в 23:30, чем завтра утром."""
+        sch = self.d.schedule
+        if not every:
+            return min((self._nearest([r], way, at) for r in rests), key=lambda t: abs(t - at))
+        soonest = self._common_earliest(None, rests, way)
+        if at <= soonest:
+            return soonest
+        later = self._common_earliest(at, rests, way)
+        ends = [sch.latest_before(r, way, at, self.now, self._branch_obj(r)) for r in rests]
+        if all(ends):
+            early = min(ends)
+            if at - early < later - at and all(sch.check(r, way, early, self.now, self._branch_obj(r)).ok for r in rests):
+                return early
+        return later
+
+    def _time_text(self, bad: TimeProblem, moved: bool = False) -> str:
+        sch = self.d.schedule
+        asked, soon = when(self.lang, bad.at, self.now), when(self.lang, bad.near, self.now)
+        key = "time_moved" if moved else {"too_early": "time_early", "past": "time_past", "delivery_closed": "time_delivery", "too_far": "time_far",
+                                          "all_closed": "time_all_closed"}.get(bad.reason, "time_closed")
+        return tr(self.lang, key, asked=asked, Asked=asked[0].upper() + asked[1:], when=soon, mins=sch.min_minutes, rest=bad.rest,
+                  hours=self._hours_text(bad.rest), dhours=f"{sch.delivery_opens}–{sch.delivery_closes}")
+
+    def _refuse_time(self, bad: TimeProblem) -> None:
+        """Невозможное время не храним: вместо него запоминаем ближайшее, его клиент подтвердит."""
+        st = self.st
+        st.asked_iso = bad.at.isoformat() if bad.reason in ("closed", "delivery_closed", "all_closed") else ""
+        st.suggested_iso, st.time_iso = bad.near.isoformat(), ""
+
+    def _early_time(self) -> None:
+        """«Привезите через 10 минут», «к 00:30»: отвечаем в первом же сообщении, даже если блюдо и способ ещё не выбраны."""
+        st = self.st
+        if self.p.time.kind == "asap" and st.time_asap and not self._time_answered:
+            return self._say_soonest()
+        if self._time_answered or not self.p.time.kind or not st.time_iso or st.time_checked:
+            return
+        self._time_answered = True
+        n = len(self.out)
+        if bad := self._time_problem():
+            self.out.append(self._time_text(bad))
+            self._refuse_time(bad)
+        self.out = self.out[n:] + self.out[:n]  # про время говорим в начале ответа
+
+    def _say_soonest(self) -> None:
+        """«Прямо сейчас»: сразу называем самое раннее время, если его ещё не называли."""
+        self._time_answered = True
+        rests, every = self._time_scope()
+        way = self.st.fulfilment or "delivery"
+        soon = self._common_earliest(None, rests, way) if every else min(self._common_earliest(None, [r], way) for r in rests)
+        text = when(self.lang, soon, self.now)
+        if text not in self.st.last_bot and not any(text in x for x in self.out):
+            self.out.insert(0, tr(self.lang, "time_soonest", when=text, mins=self.d.schedule.min_minutes))
+
+    def _retry_asked_time(self) -> None:
+        """Доставка в 00:30 невозможна, а самовывоз возможен: после смены способа возвращаем время, о котором просили."""
+        st = self.st
+        if not st.asked_iso or st.time_iso or self.p.time.kind:
+            return
+        suggested, st.time_iso = st.suggested_iso, st.asked_iso
+        if self._time_problem():
+            st.time_iso = ""
+        else:
+            st.asked_iso = st.suggested_iso = ""
+            way = {"ru": ("доставка", "самовывоз"), "kk": ("жеткізу", "өзі алып кетеді")}[self.lang][st.fulfilment == "pickup"]
+            self.say("taken", what=f"{way}, {when(self.lang, datetime.fromisoformat(st.time_iso), self.now)}")
+        st.suggested_iso = suggested if not st.time_iso else ""
 
     def _branch_obj(self, rest: str):
         addr = self.st.branches.get(rest)
         return next((b for b in self.catalog.restaurants[rest].branches if b.address == addr), None) if addr else None
 
-    def _common_earliest(self, not_before: datetime | None = None) -> datetime:
+    def _common_earliest(self, not_before: datetime | None = None, rests: list[str] | None = None, way: str = "") -> datetime:
         """Ближайшее время, когда заказ могут отдать все рестораны из корзины."""
-        st = self.st
+        rests, way = rests or list(self.st.carts), way or self.st.fulfilment
         at = not_before
         for _ in range(12):
             times = []
-            for r in st.carts:
-                t, _b = self.d.schedule.earliest(r, st.fulfilment, self.now, self._branch_obj(r), at)
+            for r in rests:
+                t, _b = self.d.schedule.earliest(r, way, self.now, self._branch_obj(r), at)
                 times.append(round_up(t))
             latest = max(times)
-            if at is not None and latest == at or len(st.carts) == 1:
+            if at is not None and latest == at or len(rests) == 1:
                 return latest
             at = latest
-            if all(self.d.schedule.check(r, st.fulfilment, at, self.now, self._branch_obj(r)).ok for r in st.carts):
+            if all(self.d.schedule.check(r, way, at, self.now, self._branch_obj(r)).ok for r in rests):
                 return at
         return at  # type: ignore[return-value]
 
@@ -1086,35 +1262,17 @@ class _Turn:
 
     def _validate_time(self, moved: bool = False) -> bool:
         """Проверяет время по каждому ресторану. False: предложили ближайшее и ждём ответа."""
-        st, sch = self.st, self.d.schedule
+        st = self.st
         if st.time_asap:
             st.time_iso, st.time_checked = self._common_earliest().isoformat(), True
             return True
-        at = datetime.fromisoformat(st.time_iso)
-        for rest in st.carts:
-            res = sch.check(rest, st.fulfilment, at, self.now, self._branch_obj(rest))
-            if res.ok:
-                continue
-            self._time_answered = True
-            after = at if res.reason in ("closed", "delivery_closed") and at > self.now else None
-            near = self._common_earliest(after)
-            st.suggested_iso, st.time_iso, st.pending = near.isoformat(), "", "time_suggest"
-            asked, soon = when(self.lang, at, self.now), when(self.lang, near, self.now)
-            dhours = f"{sch.delivery_opens}–{sch.delivery_closes}"
-            if moved:
-                self.say("time_moved", asked=asked, when=soon)
-            elif res.reason == "too_early":
-                self.say("time_early", asked=asked[0].upper() + asked[1:], mins=sch.min_minutes, when=soon)
-            elif res.reason == "past":
-                self.say("time_past", asked=asked[0].upper() + asked[1:], when=soon)
-            elif res.reason == "delivery_closed":
-                self.say("time_delivery", asked=asked, dhours=dhours, when=soon)
-            elif res.reason == "too_far":
-                self.say("time_far", when=soon)
-            else:
-                self.say("time_closed", asked=f"{at:%H:%M}", rest=rest, hours=self._hours_text(rest), when=soon)
+        self._time_answered = True
+        if bad := self._time_problem():
+            self.out.append(f"{self._time_text(bad, moved)} {tr(self.lang, 'time_fits')}")
+            self._refuse_time(bad)
+            st.pending = "time_suggest"
             return False
-        st.time_checked = True
+        st.time_checked = bool(st.fulfilment)
         return True
 
     # ---------- следующий вопрос ----------
@@ -1150,30 +1308,30 @@ class _Turn:
             st.pending = ""
             self._acknowledge()
             return self.say("ask_what")
-        if not st.upsell_done:
-            st.upsell_done = True
-            if self._offer_upsell():
-                st.upsell_done = False
-                return
+        # Сначала выясняем, сможем ли отдать заказ: способ, время, зона. Допродажа только после этого
         if not st.fulfilment:
+            if st.time_iso and not st.time_checked and not self._validate_time():
+                return
             st.pending = "fulfilment"
             return self.say("ask_fulfilment")
-        if st.fulfilment == "delivery":
-            if not st.zone:
-                st.pending = "zone"
-                return self.say("ask_zone")
-            if not st.address:
-                st.pending = "address"
-                return self.say("ask_address")
-        elif rest := self._branch_needed():
+        if rest := self._branch_needed():
             st.pending = "branch"
             rows = [tr(self.lang, "ask_branch")]
             rows += [f"{n}) {b.address} ({b.opens}–{b.closes})" for n, b in enumerate(self.catalog.restaurants[rest].branches, 1)]
             self.out.append("\n".join(rows))
             return
-        if st.suggested_iso and not st.time_iso:
+        if st.time_iso and not st.time_checked and not self._validate_time():
+            return
+        if st.fulfilment == "delivery" and not st.zone:
+            st.pending = "zone"
+            return self.say("ask_zone")
+        if st.suggested_iso and not st.time_iso and not st.time_asap:
+            near = datetime.fromisoformat(st.suggested_iso)
+            if not all(self.d.schedule.check(r, st.fulfilment, near, self.now, self._branch_obj(r)).ok for r in st.carts):
+                near = self._common_earliest()
+                st.suggested_iso = near.isoformat()
             st.pending = "time_suggest"
-            return self.say("ask_time", when=when(self.lang, datetime.fromisoformat(st.suggested_iso), self.now))
+            return self.say("time_offer", when=when(self.lang, near, self.now))
         if not st.time_iso and not st.time_asap:
             st.pending = "time"
             if st.day_hint:
@@ -1182,6 +1340,14 @@ class _Turn:
             return self.say("ask_time", when=when(self.lang, self._common_earliest(), self.now))
         if not st.time_checked and not self._validate_time():
             return
+        if not st.upsell_done:
+            st.upsell_done = True
+            if self._offer_upsell():
+                st.upsell_done = False
+                return
+        if st.fulfilment == "delivery" and not st.address:
+            st.pending = "address"
+            return self.say("ask_address")
         if not st.payment:
             st.pending = "payment"
             return self.say("ask_payment")
@@ -1215,7 +1381,9 @@ class _Turn:
         st = self.st
         n = 1
         rows: list[str] = []
-        several = len({self.item(i).restaurant for s in st.sections for i in s.item_ids}) > 1
+        rests = list(dict.fromkeys(self.item(i).restaurant for s in st.sections for i in s.item_ids))
+        several = len(rests) > 1
+        closed = {r for r in rests if not st.time_iso and not self.d.schedule.is_open(r, self.now)}
         for s in st.sections:
             head = s.query
             if head and not head.endswith((".", ":")):
@@ -1227,9 +1395,13 @@ class _Turn:
             for item_id in s.item_ids:
                 it = self.item(item_id)
                 where = f", {it.restaurant}" if several or len(st.sections) > 1 or not st.carts else ""
+                where += tr(self.lang, "closed_now") if several and it.restaurant in closed else ""
                 mark = f", {tr(self.lang, 'spicy_mark')}" if it.has("spicy") else ""
                 rows.append(f"{n}) {it.label}{mark} — {money(it.price)}{where}")
                 n += 1
+        if closed and not several and rests[0] not in st.warned_closed:
+            st.warned_closed.append(rests[0])
+            self.say("prop_closed", rest=rests[0], when=self._soonest(rests[0]))
         self.out.append("\n".join(rows))
         if getattr(self, "_hidden", 0) and len(st.sections) == 1:
             self.say("more_items", n=len(st.sections[0].item_ids), total=self._shown_total)
@@ -1325,6 +1497,8 @@ class _Turn:
 
     def _answer(self, topic: str) -> bool:
         """Отвечает на вопрос по базе. False: это не вопрос, а часть заказа."""
+        if topic == "min_time" and self.p.time.kind:  # «успеете за 15 минут?»: ответит проверка времени
+            return bool(self.st.time_iso)
         p, st, cat, sch = self.p, self.st, self.catalog, self.d.schedule
         rests = [r for r in p.restaurants if r != AFSONA_ANY] + (AFSONAS if AFSONA_ANY in p.restaurants else [])
         dhours = f"{sch.delivery_opens}–{sch.delivery_closes}"
@@ -1423,7 +1597,7 @@ class _Turn:
             rows = [tr(self.lang, "price_line", n=n, item=self.item(i).label, price=money(self.item(i).price), rest=self.item(i).restaurant)
                     for n, i in enumerate(sec.item_ids, 1)]
             self.out.append("\n".join(rows))
-            if not st.carts and not st.props:
+            if not st.carts and not st.props and not p.dishes:
                 st.sections, st.pending = [sec], "choice"
                 self.say("price_ask")
             return True
