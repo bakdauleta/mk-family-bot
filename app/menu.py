@@ -34,6 +34,7 @@ STOP = set(
         "кредит рассрочку столик стол забронировать бронь популярное популярный домой дом дома посидеть посидим вечеринка вечеринку дома домашнем посидеть посидим вечеринка вечеринку бари барлыгы бирдене пожалуй короче слушай слушайте "
         "вообще именно быстро быстрее срочно вопрос подскажите подскажи скажите скажи интересует интересно романтический романтика голодный голодные "
         "екен бирак гой шыгар енди осылай солай жаксы мумкин болса болсын уйде конак конактар келеди керемет ладно стоп ой "
+        "сделай сделайте сделать сделаете ну если нет придумай придумайте похожее похожую похожий обещал обещали "
         "прямо вчера кеше тек гана лишь как приехал приехала приехали ел ела ели "
         "люблю любим обожаю предпочитаю предпочитаем нравится лучше "
         "тг тенге теньге kzt рублей т ценой цене самовывоз доставка доставку доставкой бюджет бюджете максимум"
@@ -286,6 +287,8 @@ class Catalog:
                 s = max((h.get(nt, 0.0) for nt in it.name_tokens), default=0.0)
                 if s < 0.75:
                     s = max(s, 0.72 * max((x for c in it.cat_tokens if (x := _similar(tok, c)) >= 0.9), default=0.0))
+                if not s and tok in PROTEIN_WORDS and it.has(PROTEIN_WORDS[tok]):
+                    s = 0.72  # «рамен с курицей» это «Чикен рамен»: слова «курица» в названии нет, но в блюде она есть
                 total += s
             score = total / len(toks)
             if score > 0:
@@ -327,7 +330,9 @@ class Catalog:
         if len(toks) < 2:
             return self.nominative(query)
         with_what = ("ами", "ями", "ой", "ей", "ом", "ем")
-        rest = [f"с {t}" if len(t) > 4 and t.endswith(with_what) else self.nominative(t) for t in toks[1:]]
+        small = {"с", "со", "из", "в", "на", "по", "без", "и"}
+        rest = [t if t in small or prev in small else f"с {t}" if len(t) > 4 and t.endswith(with_what) else self.nominative(t)
+                for prev, t in zip(toks, toks[1:])]
         return " ".join([self.nominative(toks[0]), *rest])
 
     def same_kind(self, query: str, skip: list[str]) -> list[Item]:

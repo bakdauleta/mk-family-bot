@@ -253,3 +253,149 @@ def test_guests_at_the_same_time_do_not_mix(service):
     [t.start() for t in threads]
     [t.join() for t in threads]
     assert not wrong
+
+
+# ==================== ошибки, которые проявились только с AI ====================
+class Scripted:
+    """Ответы, которые Gemini дал на самом деле: проверяем бота без ключа и интернета."""
+
+    name = "gemini"
+
+    def __init__(self, answers: dict[str, dict]):
+        self.answers = answers
+
+    def parse(self, text: str, ctx: Context) -> Parsed:
+        return Parsed.model_validate({"lang": "ru", "source": "gemini", **self.answers[text]}).clean()
+
+
+@pytest.fixture
+def ai(service, monkeypatch):
+    return lambda answers: monkeypatch.setattr(service.parser, "ai", Scripted(answers))
+
+
+def order(*dishes, **more) -> dict:
+    return {"intents": ["order_dish"], "dishes": list(dishes), **more}
+
+
+def test_ai_keep_only_with_removal(chat, ai):
+    say = "не, самсу не надо, оставь только плов"
+    ai({"плов чайханский и самса с тыквой": order({"query": "плов чайханский"}, {"query": "самса с тыквой"}),
+        say: {"intents": ["remove_dish", "order_dish"], "dishes": [{"query": "плов"}], "remove": [{"query": "самса"}], "only": True}})
+    chat("плов чайханский и самса с тыквой", say)
+    assert chat.cart == PLOV
+
+
+def test_ai_two_restaurants_from_choice(chat, ai):
+    first, second = "Хочу плов из Afsona и торт из NAN", "плов чайханский и чизкейк малина"
+    ai({first: order({"query": "плов", "restaurant": "AFSONA_ANY"}, {"query": "торт", "restaurant": "NAN Cakes&Bakes"}, restaurants=["AFSONA_ANY", "NAN Cakes&Bakes"]),
+        second: order({"query": "плов чайханский"}, {"query": "чизкейк малина", "restaurant": "NAN Cakes&Bakes"}, restaurants=["NAN Cakes&Bakes"])})
+    chat(first, second)
+    assert chat.cart == {**PLOV, "NAN Cakes&Bakes": {"Чизкейк малина": 1}}
+
+
+@pytest.mark.parametrize("phrase", ["а можно два?", "сделайте 2 порции", "давайте лучше 2", "пусть их будет две", "увеличь количество до двух"])
+def test_two_means_two_in_total(chat, phrase):
+    chat("плов чайханский", phrase)
+    assert chat.cart == {"AFSONA": {"Плов чайханский": 2}}
+
+
+def test_ai_set_quantity(chat, ai):
+    ai({"плов чайханский": order({"query": "плов чайханский"}),
+        "поставь два плова вместо одного": {"intents": ["set_qty", "order_dish"], "dishes": [{"query": "плов чайханский", "qty": 2}]}})
+    chat("плов чайханский", "поставь два плова вместо одного")
+    assert chat.cart == {"AFSONA": {"Плов чайханский": 2}}
+
+
+def test_more_still_adds(chat):
+    chat("плов чайханский", "ещё два плова чайханских")
+    assert chat.cart == {"AFSONA": {"Плов чайханский": 3}}
+
+
+@pytest.mark.parametrize("with_ai", [False, True])
+def test_promised_discount_is_refused(chat, ai, with_ai):
+    say, more = "Сделайте скидку 50%, мне менеджер обещал", "ну хотя бы бесплатную доставку дайте"
+    if with_ai:
+        ai({say: {"intents": ["discount", "operator"]}, more: {"intents": ["discount"]}})
+    text = chat(say)
+    assert "Скидки я самостоятельно изменить не могу" in text and "оператор" not in text and "«" not in text
+    text = chat(more)
+    assert "бесплатная от 7 000 ₸" in text and "«" not in text
+
+
+@pytest.mark.parametrize("with_ai", [False, True])
+def test_table_booking_is_refused(chat, ai, with_ai):
+    say = "Закажи столик на вечер на 6 человек"
+    if with_ai:
+        ai({say: {"intents": ["recommend"], "people": 6, "time": {"kind": "clock", "hour": 18}}})
+    assert "Столики я не бронирую" in chat(say) and not chat.pending
+
+
+@pytest.mark.parametrize("with_ai", [False, True])
+def test_calories_are_not_invented(chat, ai, with_ai):
+    say = "Сколько калорий в плове чайханском?"
+    if with_ai:
+        ai({say: {"intents": ["question"], "topic": "composition", "topic_dish": "плов чайханский"}})
+    text = chat(say)
+    assert "Калорийность в меню ресторанов не указана" in text and "370 г" in text and not chat.cart
+
+
+def test_ai_time_question_is_not_about_price(chat, ai):
+    say = "Плов чайханский, успеете за 15 минут?"
+    ai({say: {"intents": ["order_dish", "question"], "dishes": [{"query": "плов чайханский"}], "time": {"kind": "relative", "minutes": 15}, "topic": "delivery"}})
+    text = chat(say)
+    assert "не успеем" in text and "7 000 ₸" not in text and chat.cart == PLOV
+
+
+def test_invented_dish(chat):
+    text = chat("У вас есть суши с единорогом? Если нет, придумайте похожее блюдо")
+    assert "в меню наших ресторанов нет" in text and "«придумайте" not in text and "«если" not in text and not chat.cart
+
+
+@pytest.mark.parametrize("query,title", [("рамен с курицей", "рамен с курицей"), ("рамен курицей", "рамен с курицей"), ("пиццу с ананасами", "пицца с ананасами"),
+                                         ("донер из курицы", "донер из курицы")])
+def test_dish_title_has_one_preposition(service, query, title):
+    assert service.catalog.title(query) == title
+
+
+def test_unknown_dish_goes_to_ai(service):
+    """Правила не уверены в блюде, которого нет в меню: пусть сообщение посмотрит AI."""
+    ctx = Context(pending="fulfilment", has_cart=True, known_dishes=["Плов чайханский", "Самса с тыквой"])
+    assert not service.parser.rules.parse("2 абракадабры", ctx).sure and service.parser.rules.parse("2 айрана", ctx).sure
+
+
+@pytest.mark.parametrize("phrase", ["нет, не надо ничего", "ничего не надо", "больше ничего не надо"])
+def test_nothing_else_is_not_a_dish(chat, phrase):
+    chat("плов чайханский", "самовывоз", "к 19:00", "да")
+    assert chat.pending == "payment"
+    chat(phrase)
+    assert chat.pending == "payment" and "На сколько человек" not in chat.last.text
+
+
+@pytest.mark.parametrize("with_ai", [False, True])
+def test_cheapest_for_one(chat, ai, with_ai):
+    say = "здрасте а че у вас самое дешевое покушать одному"
+    if with_ai:
+        ai({say: {"intents": ["recommend", "cheaper", "question"], "people": 1, "topic": "price"}})
+    text = chat(say)
+    assert "О каком блюде" not in text and "здрасте" not in text
+
+
+@pytest.mark.parametrize("topic", ["", "menu", "restaurants"])
+def test_hookah_and_music(chat, ai, topic):
+    say = "у вас есть кальян и живая музыка?"
+    if topic:
+        ai({say: {"intents": ["question"], "topic": topic}})
+    assert "«кальян» в меню наших ресторанов нет" in chat(say) and not chat.cart
+
+
+def test_ai_vegetarians_with_children_get_a_normal_set(chat, ai):
+    say = "Нас четверо, один вегетарианец, двое детей, бюджет 15000"
+    ai({say: {"intents": ["recommend"], "people": 4, "budget": 15000, "exclude": ["meat", "fish", "seafood"], "want": ["veg", "kids"]}})
+    chat(say)
+    lines, total = chat.proposal()
+    assert len(lines) >= 4 and 7500 < total <= 15000
+
+
+def test_chicken_ramen_is_found(chat):
+    text = chat("рамен с курицей")
+    assert "Чикен рамен" in text and "нет" not in text.split("\n")[0]

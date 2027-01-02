@@ -179,6 +179,24 @@ def merge(smart: Parsed, ruled: Parsed, ctx: Context) -> Parsed:
             smart.add(intent)
     if smart.has("injection"):
         return Parsed(lang=smart.lang or ruled.lang, intents=["injection"], source=smart.source).clean()
+    if smart.has("discount") and not ruled.has("operator"):
+        smart.intents = [i for i in smart.intents if i != "operator"]  # «скидку обещал менеджер»: человека не звали
+    if smart.has("discount") and not smart.topic and ruled.topic == "delivery":
+        smart.topic = "delivery"  # «хотя бы бесплатную доставку»: назовём настоящие условия
+    if ruled.topic in ("booking", "calories"):  # модель принимает «столик на шестерых» за подбор еды
+        smart.topic, smart.topic_dish = ruled.topic, smart.topic_dish or ruled.topic_dish
+        smart.intents = [i for i in smart.intents if i != "recommend"]
+    if smart.topic in ASK_TOPICS and smart.has("recommend") and not (smart.topic_dish or smart.dishes or smart.ask):
+        smart.topic = ""  # «что у вас самое дешёвое?»: это подбор, а не вопрос о цене блюда
+        smart.intents = [i for i in smart.intents if i != "question"]
+    if smart.topic in ("menu", "restaurants") and not smart.dishes and ruled.dishes:
+        smart.topic, smart.dishes = "menu", ruled.dishes  # «есть кальян?»: отвечаем про кальян, а не про меню вообще
+    if smart.topic == "delivery" and ruled.topic != "delivery" and ruled.time.kind:
+        smart.topic = "min_time"  # «успеете за 15 минут?» это вопрос о времени, а не о цене доставки
+    if ctx.pending == "choice" and not ruled.restaurants:  # ресторан из нашего же списка вариантов клиент не называл
+        smart.restaurants = []
+        for d in smart.dishes:
+            d.restaurant = ""
     if not smart.people and ruled.people and ctx.pending in ("", "people", "proposal", "pref"):
         smart.people = ruled.people
     if not smart.budget and ruled.budget and not smart.address:

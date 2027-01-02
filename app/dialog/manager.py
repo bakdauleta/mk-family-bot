@@ -155,7 +155,7 @@ class _Turn:
                 return
         if p.has("discount"):
             self.say("discount")
-            if not self._has_request():
+            if not self._has_request() and p.topic in ("", "discounts"):
                 return self.resume(soft=True)
         if p.has("offtopic") and not self._has_request():
             self.say("offtopic")
@@ -172,6 +172,8 @@ class _Turn:
             p.address, p.zone, p.fulfilment = "", "", ""
             if not self._has_request():
                 return self.resume(soft=True)
+        if p.topic == "booking" and not p.dishes:
+            p.people, p.time = 0, TimeRef()  # «столик на вечер на шестерых»: это о брони, а не о доставке
         slots: bool | None = None
         if p.has("question") and p.topic:
             slots = self._merge_checkout()
@@ -299,7 +301,7 @@ class _Turn:
     def _asked_more(self) -> bool:
         """«Хочу плов, доставка платная?»: после ответа на вопрос нужно обработать и сам заказ."""
         p = self.p
-        if p.topic in ("composition", "spicy", "price", "portion"):
+        if p.topic in ("composition", "spicy", "price", "portion", "calories"):
             return bool(p.dishes) and p.has("order_dish")
         if p.topic in ("menu", "booking", "order_status", "who_are_you"):
             return bool(p.dishes or p.remove)
@@ -482,6 +484,9 @@ class _Turn:
             return self.say("ask_pref")
         at = self._desired_or_now()
         found = self.d.rec.propose(self.prefs(), at, avoid=set(st.seen))
+        if not found and not st.seen and "kids" in st.want:  # детского меню под эти условия нет: подбираем из обычного
+            st.want.remove("kids")
+            found = self.d.rec.propose(self.prefs(), at)
         if not found and st.seen:
             return self._no_more()
         if not found:
@@ -691,7 +696,7 @@ class _Turn:
         """«Нет, только плов»: плов уже в заказе, второй не добавляем, а лишнее убираем."""
         st, p = self.st, self.p
         refused = st.pending == "upsell" and p.has("reject")
-        if not p.dishes or p.remove or p.add_to or not (p.only or refused):
+        if not p.dishes or p.remove and not p.only or p.add_to or not (p.only or refused):
             return False
         from_set = not st.carts and bool(st.props)
         pool = {st.props[st.cur].restaurant: st.props[st.cur].lines} if from_set else st.carts
@@ -880,6 +885,8 @@ class _Turn:
                 elif found and st.carts:
                     names = ", ".join(sorted({i.restaurant for i, _ in found}))
                     self.say("new_rest", near=" / ".join(near), q=shown_q, names=names)
+        if not found and scope and not dish.restaurant and any(d.restaurant for d in p.dishes):
+            found = cat.search(dish.query)  # «плов и чизкейк из NAN»: ресторан назван у чизкейка, плов ищем везде
         if not found and scope:
             shown = " / ".join(scope)
             ex = set(st.exclude)
@@ -920,6 +927,11 @@ class _Turn:
 
         items = [i for i, _ in found]
         ours = [(r, x) for r, ls in st.carts.items() for x in ls if any(i.id == x.item_id for i in items)]
+        if len(ours) == 1 and dish.qty and p.has("set_qty") and not p.add_to:  # «а можно два?»: два всего, а не ещё два
+            if ours[0][1].qty != dish.qty:
+                ours[0][1].qty = dish.qty
+                self.say("changed", items=self.names([ours[0][1]]))
+            return None
         if len(ours) == 1 and len(items) > 1:  # «ой, самсы две штуки»: речь о том, что уже в корзине
             _r, x = ours[0]
             if dish.qty and not p.add_to:
@@ -1549,6 +1561,9 @@ class _Turn:
                 self.say("status", code=st.last_code, status=texts.STATUS[self.lang].get(self.order_status, self.order_status))
             else:
                 self.say("status_cart" if st.carts else "status_none")
+        elif topic == "calories":
+            self.say("calories")
+            return self._answer_dish("portion") if self._dish_items() else True
         elif topic in ("composition", "spicy", "portion", "price"):
             return self._answer_dish(topic)
         else:

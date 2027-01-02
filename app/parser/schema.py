@@ -19,7 +19,7 @@ EXCLUDES = ("spicy", "dairy", "nuts", "meat", "chicken", "beef", "lamb", "horse"
 WANTS = ("spicy", "not_spicy_ok", "chicken", "beef", "lamb", "horse", "fish", "seafood", "veg", "soup", "breakfast", "dessert",
          "kids", "no_preference")
 TOPICS = ("", "hours", "address", "delivery", "composition", "spicy", "halal", "price", "menu", "payment", "restaurants",
-          "portion", "order_status", "who_are_you", "min_time", "discounts", "booking")
+          "portion", "calories", "order_status", "who_are_you", "min_time", "discounts", "booking")
 RESTAURANTS = ("Taksim Fast Food", "Wok Point", "Friday", "NAN Cakes&Bakes", "AFSONA", "Afsona Family", "Sarqyt",
                "Traveler's Coffee")
 AFSONA_ANY = "AFSONA_ANY"  # клиент сказал просто «Афсона», а их две

@@ -134,7 +134,7 @@ ORDER_VERB = re.compile(
 )
 ADD_VERB = re.compile(r"\b(добав\w*|еще|плюс|и еще|также|кос\w*|тагы|прибав\w*|докин\w*)\b")
 
-ASK_TOPICS = ("composition", "spicy", "price", "portion", "halal")  # вопросы, в которых называют блюдо, но ещё не заказывают
+ASK_TOPICS = ("composition", "spicy", "price", "portion", "halal", "calories")  # вопросы, в которых называют блюдо, но ещё не заказывают
 ASKED = "\ue000"  # метка на месте вопроса: по ней видно, какое блюдо в вопросе, а какое в заказе
 STRONG_ORDER = re.compile(r"\b(хочу|хотим|беру|берем|возьм\w*|закаж\w*|заказыва\w*|дай\w*|добав\w*|буду|будем|аламын|аламыз|керек|косыныз|косшы)\b(?!\s+(?:узнать|спросить|уточнить))")
 
@@ -169,6 +169,7 @@ TOPIC_PATTERNS: list[tuple[str, str]] = [
     ("who_are_you", r"(ты|вы)\s+(бот|робот|человек|живой|живая|кто)|кто\s+(ты|вы)|кимсин|кимсиз|бот\s*па|робот\s*па|с\s+кем\s+я"),
     ("booking", r"(за)?бронир\w*|\bбронь\b|\bстолик\w*|устел\w*\s+брон\w*|прийти\s+поесть"),
     ("halal", r"халал\w*|халял\w*|halal|\bадал\b"),
+    ("calories", r"\bкалори\w*|\bккал\b|\bкбжу\b"),
     ("composition", r"состав\w*|из\s+чего|что\s+(входит|внутри|в\s+нем|в\s+ней)|ингредиент\w*|курам\w*|неден\s+жас|ишинде\s+не"),
     ("portion", r"сколько\s+(\w+\s+)?(грамм\w*|весит|вес)|какая\s+порция|граммовк\w*|на\s+сколько\s+человек\s+(хватит|рассч\w*)|порция\s+канша|какой\s+вес|большая\s+порция"),
     ("min_time", r"через\s+сколько|(как\s+)?долго\s+(ждать|вез\w*)|сколько\s+(ждать|времени)|как\s+быстро|за\s+сколько\s+(привез\w*|достав\w*)|канша\s+уакыт|время\s+доставки"),
@@ -236,10 +237,17 @@ class RuleParser:
         if p.has("discount"):
             t = re.sub(r"\d+\s*(%|процент\w*)", " ", t)
             t = DISCOUNT.sub(" ", t)
+            # «мне менеджер обещал»: это довод в пользу скидки, а не просьба позвать человека
+            t = re.sub(r"\b(мне\s+)?(ваш\w*\s+)?(менеджер|администратор|оператор|директор)\w*\s+(\w+\s+)?(обеща|сказал|говорил|разреш)\w*", " ", t)
+            t = re.sub(r"\b(обеща|сказал|говорил|разреш)\w*\s+(мне\s+)?(ваш\w*\s+)?(менеджер|администратор|оператор|директор)\w*", " ", t)
 
         if ctx.pending and re.fullmatch(r"\s*(изменить|поменять|другое\s+время|озгерту|баска\s+уакыт)\s*", plain):
             p.add("reject")
             p.sure = True
+            return p.clean()
+        if qty := self._more_of_same(plain, ctx):
+            p.add("set_qty")
+            p.dishes, p.sure = [Dish(query=ctx.known_dishes[0], qty=qty)], True
             return p.clean()
         t = self._other_city(t, p, ctx)
         if ctx.pending == "address" and not p.other_city and self._looks_like_address(raw, t):
@@ -264,6 +272,14 @@ class RuleParser:
         self._finish(plain, leftover, p, ctx)
         self._ask_with_limits(raw, plain, p)
         return p.clean()
+
+    @staticmethod
+    def _more_of_same(plain: str, ctx: Context) -> int:
+        """«А можно два?», «сделайте 2 порции», когда в заказе одно блюдо: меняем его количество."""
+        if not ctx.has_cart or len(ctx.known_dishes) != 1 or ctx.pending not in ("", "fulfilment", "zone", "payment", "confirm"):
+            return 0
+        m = re.fullmatch(r"\s*(?:(?:а|ой|нет|лучше|тогда|можно|давай\w*|сделай\w*|пусть|будет|хочу|нужно|мне|нам|их|всего|увелич\w*|количество|до)\s+)+(\d{1,2})(?:\s+(?:порци\w*|штук\w*|шт))?\s*", plain)
+        return int(m[1]) if m else 0
 
     @staticmethod
     def _other_city(t: str, p: Parsed, ctx: Context) -> str:
@@ -340,7 +356,7 @@ class RuleParser:
                 p.add(intent)
                 t = re.sub(pattern, " ", t)
 
-        take(r"\b(привет\w*|здаров\w*|здравствуй\w*|добр(ый|ое|ого)\s+(день|вечер|утро|дня|вечера)|салем\w*|салам\w*|саламатсыз\w*(\s*ба)?|ассалау\w*"
+        take(r"\b(привет\w*|здаров\w*|здравствуй\w*|здрас[тье]\w*|добр(ый|ое|ого)\s+(день|вечер|утро|дня|вечера)|салем\w*|салам\w*|саламатсыз\w*(\s*ба)?|ассалау\w*"
              r"|кайырлы\s+(кун|кеш|тан)|hello|hi|хай|доброго\s+времени)\b", "greeting")
         take(r"\b(спасибо\w*|рахмет|благодар\w*|раxмет)\b", "thanks")
         take(r"\b(до\s+свидани\w*|пока\s+пока|всего\s+доброго|сау\s+бол\w*)\b", "bye")
@@ -1017,6 +1033,10 @@ class RuleParser:
         if ctx.pending in ("proposal", "low_budget") and not p.dishes and (p.fulfilment or p.zone or p.time.kind or p.payment or p.address) and \
                 re.match(r"\s*(ну\s+|да\s+|ок\s+)?(беру|берем|возьму|возьмем|аламын|аламыз|оформляй\w*)\b", plain):
             p.add("accept")  # «беру, доставка в городе»
+        if p.avoid and all(set(a.split()) <= {"ничего", "больше", "никакого", "этого"} for a in p.avoid):  # «ничего не надо»: отказ, а не название блюда
+            p.avoid = []
+            p.intents = [i for i in p.intents if i != "recommend"]
+            p.add("reject")
         if p.has("other_option", "cheaper") and p.has("reject"):
             p.intents.remove("reject")
         p.only = bool(p.dishes and not p.add_to and not p.remove and ONLY.search(plain))
@@ -1028,4 +1048,4 @@ class RuleParser:
         n = len(plain.split())
         meaningful = bool(p.intents or p.people or p.budget or p.time.kind or p.fulfilment or p.zone or p.payment or p.address)
         short = n <= 4 and bool(ctx.pending)
-        p.sure = meaningful and not leftover and not p.comment and (short or p.has("clear", "operator", "choose_option") and n <= 6)
+        p.sure = meaningful and not leftover and not p.comment and all(self.catalog.search(d.query) for d in p.dishes) and (short or p.has("clear", "operator", "choose_option") and n <= 6)
