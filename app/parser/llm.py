@@ -11,7 +11,7 @@ import httpx
 from ..config import Settings
 from .prompt import output_schema, system_prompt
 from .rules import RuleParser
-from .schema import Context, Parsed
+from .schema import SIDE_TOPICS, Context, Parsed
 
 log = logging.getLogger("mk.parser")
 
@@ -193,6 +193,12 @@ def merge(smart: Parsed, ruled: Parsed, ctx: Context) -> Parsed:
         smart.address = ruled.address
     if ctx.options_count == 0:
         smart.options = []
+    smart.only = smart.only or ruled.only
+    if ruled.topic == "delivery" and smart.topic in ("", "price"):  # «а доставка сколько стоит?» это не цена блюда
+        smart.topic, smart.topic_dish = "delivery", ""
+    if smart.topic in SIDE_TOPICS and ruled.dishes and not smart.dishes:  # блюда из того же сообщения не теряем
+        smart.dishes = ruled.dishes
+        smart.add("order_dish")
     smart.ask = smart.ask or ruled.ask
     smart.allergy = smart.allergy or ruled.allergy
     if smart.ask and not smart.topic_dish and not smart.dishes:

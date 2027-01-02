@@ -30,6 +30,7 @@ SYSTEM = f"""Ты модуль понимания сообщений для бо
 - address: адрес как написал клиент. zone: "city" («в городе», «қалада») или "suburb" («за городом», Нур-Сити, Келешек, Заречный).
 - payment: cash, card, kaspi. fulfilment: delivery или pickup («сам заберу», «өзім аламын»).
 - options: номера, если клиент выбирает из списка («1 и 4», «второй»), и в контексте options_count > 0.
+- Если в одном сообщении и блюда, и вопрос (о доставке, часах, оплате), заполни и dishes, и topic.
 - Вопрос: intent "question" и topic. topic_dish: о каком блюде вопрос. «Плов есть?» это не вопрос, а желание заказать: dishes.
 - ask: о каком продукте в блюде спрашивает клиент («в плове есть говядина?», «там есть орехи?», «можно мне это при аллергии на молоко?»). Тогда topic "composition", блюдо в topic_dish, а не в dishes. «Есть рыба?» без блюда это не ask, а want.
 - «да», «беру», «иә», «жарайды»: accept. «нет», «не надо», «жоқ»: reject. «подтверждаю», «растаймын»: confirm и accept.
@@ -83,6 +84,8 @@ EXAMPLES: list[tuple[str, str, dict]] = [
     ("", "в плове чайханском есть говядина?", {"lang": "ru", "intents": ["question"], "topic": "composition", "topic_dish": "плов чайханский",
                                                "ask": ["beef"]}),
     ("", "из чего у вас лагман гуйру", {"lang": "ru", "intents": ["question"], "topic": "composition", "topic_dish": "лагман гуйру"}),
+    ("", "плов чайханский и самсу, а доставка в Нур-Сити сколько?", {"lang": "ru", "intents": ["order_dish", "question"], "topic": "delivery",
+        "zone": "suburb", "dishes": [{"query": "плов чайханский", "qty": 1}, {"query": "самса", "qty": 1}]}),
     ("", "почём манты", {"lang": "ru", "intents": ["question"], "topic": "price", "topic_dish": "манты"}),
     ("people", "нас с женой двое плюс двое детей", {"lang": "ru", "intents": ["recommend"], "people": 4}),
     ("pref", "да мне всё равно", {"lang": "ru", "want": ["no_preference"]}),

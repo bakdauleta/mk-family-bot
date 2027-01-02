@@ -20,6 +20,8 @@ WANTS = ("spicy", "not_spicy_ok", "chicken", "beef", "lamb", "horse", "fish", "s
          "kids", "no_preference")
 TOPICS = ("", "hours", "address", "delivery", "composition", "spicy", "halal", "price", "menu", "payment", "restaurants",
           "portion", "order_status", "who_are_you", "min_time", "discounts", "booking")
+# Вопросы, которые часто задают вместе с заказом: «плов и самсу, а доставка сколько?». Отвечаем и продолжаем заказ.
+SIDE_TOPICS = ("delivery", "min_time", "payment", "hours", "address", "halal", "discounts", "restaurants")
 RESTAURANTS = ("Taksim Fast Food", "Wok Point", "Friday", "NAN Cakes&Bakes", "AFSONA", "Afsona Family", "Sarqyt",
                "Traveler's Coffee")
 AFSONA_ANY = "AFSONA_ANY"  # клиент сказал просто «Афсона», а их две
@@ -69,6 +71,7 @@ class Parsed(BaseModel):
     options: list[int] = Field(default_factory=list)
     topic: str = ""
     topic_dish: str = ""
+    only: bool = False  # «нет, только плов»: оставить в корзине названное, а не добавить ещё раз
     ask: list[str] = Field(default_factory=list)  # «там есть орехи?»: о каком продукте в блюде спрашивают
     comment: str = ""
     company: bool = False

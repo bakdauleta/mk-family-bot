@@ -286,6 +286,15 @@ class RuleParser:
             p.ask = limits
 
     def _topics(self, t: str, p: Parsed) -> str:
+        if re.search(r"\b(только|лишь|тек|хватит|больше\s+ничего|и\s+все|гана|болды)\b", t):
+            p.only = True
+        m = re.search(r"доставк\w*[^,.?!]{0,40}?\b(?:сколько|стоит|цена|почем|канша)\b(?:\s+(?:стоит|будет))?|"
+                      r"\b(?:сколько|почем)\s+(?:будет\s+|стоит\s+|стоить\s+|мне\s+)*доставк\w*", t)
+        if m:  # место оставляем: «доставка в Нур-Сити сколько стоит?»
+            p.topic = "delivery"
+            p.add("question")
+            rest = re.sub(r"\b(?:доставк\w*|сколько|стоит\w*|цена|почем|канша|будет|мне)\b", " ", m[0])
+            return t[: m.start()] + " " + rest + " " + t[m.end():]
         for topic, pattern in TOPIC_PATTERNS:
             m = re.search(pattern, t)
             if m:
@@ -678,12 +687,12 @@ class RuleParser:
         # адрес берём из исходного текста, чтобы сохранить написание
         chunks = [c.strip() for c in re.split(r"[,;\n]", raw) if c.strip()]
         addr = []
-        about_delivery = bool(re.search(r"доставк|достав\w|город|привез|жеткиз|калад|кала ", fold(raw))) or ctx.pending in ("fulfilment", "zone")
+        about_delivery = bool(re.search(r"доставк|достав\w|город|привез|жеткиз|калад|кала ", fold(raw))) or ctx.pending in ("fulfilment", "zone", "time", "time_suggest", "upsell")
         about_delivery = about_delivery or bool(re.search(r"\b(кв|квартира|офис|подъезд|пэтер)\.?\s*\d", fold(raw)))  # «Абая 10, кв 5»
         for c in chunks:
             fc = fold(c)
             bare = about_delivery and re.fullmatch(r"\s*(?:(?:привез|достав|жеткиз)\w*\s+)?(я\s+|мы\s+|живу\s+)?(на\s+|по\s+)?[а-я]{4,}(\s+[а-я]{3,}){0,2}\s+\d{1,3}\s?[а-д]?(\s*(кв|/|-)\.?\s*\d+)?\s*", fc) \
-                and not any(len(w) > 3 and self.catalog.knows(w) for w in words(c)) and not re.search(r"адам|человек|персон|порци|минут|час|сагат|тенге", fc)
+                and not any(len(w) > 3 and self.catalog.knows(w) for w in words(c)) and not re.search(r"адам|человек|персон|порци|минут|час|сагат|тенге|вечер|утр|ноч|\bдня|днем|завтра|сегодня|кеш|танерт|ертен|бугин|после|около|примерно|бюджет", fc)
             named = re.search(r"\bадрес\w*\b.*\d|мекенжай\w*.*\d", fc)
             if (re.search(self.STREET, fc) and re.search(r"\d", fc)) or bare or named or addr and re.fullmatch(r"(кв|дом|д|подъезд|этаж|офис|корпус)?\.?\s*\d+\w?", fc):
                 clean = re.sub(r"(?i)^(.*?\b(адрес|мекенжай\w*|доставка|доставку|доставьте|привезите|на адрес|жеткіз\w*)\b\s*(другой|новый|такой|теперь|жаңа)?\s*(на|по|в)?\s*[:\-–]?\s*)", "", c)
