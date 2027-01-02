@@ -42,6 +42,8 @@ class State(BaseModel):
     cuisines: list[str] = Field(default_factory=list)
     restaurants: list[str] = Field(default_factory=list)
     exclude: list[str] = Field(default_factory=list)
+    part_n: int = 0  # «трое не едят мясо»: у скольких гостей своё ограничение
+    part_exclude: list[str] = Field(default_factory=list)
     want: list[str] = Field(default_factory=list)
     avoid: list[str] = Field(default_factory=list)  # блюда, которые клиент просил не предлагать
     allergy: bool = False
@@ -70,7 +72,9 @@ class State(BaseModel):
     time_iso: str = ""
     time_asap: bool = False
     time_checked: bool = False
+    soonest_iso: str = ""  # самое раннее время, которое уже назвали клиенту
     suggested_iso: str = ""
+    asked_iso: str = ""  # время, в которое закрыто: вернём его, если клиент сменит доставку на самовывоз
     day_hint: int = 0
     payment: str = ""
     comments: list[str] = Field(default_factory=list)

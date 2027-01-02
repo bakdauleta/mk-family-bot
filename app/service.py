@@ -17,7 +17,7 @@ from .delivery import Delivery
 from .dialog.manager import Dialog, OrderDraft, _Turn
 from .dialog.quick import quick_replies
 from .dialog.state import Line, State
-from .dialog.texts import order_comment, tr
+from .dialog.texts import comment_of, tr
 from .importer import import_menu
 from .menu import Catalog
 from .models import Cart, CartItem, Conversation, Message, Order, OrderItem, Restaurant
@@ -190,7 +190,7 @@ class BotService:
                 group_code="", conversation_id=conv.id, restaurant_id=ids[d.restaurant], branch_address=d.branch,
                 fulfilment=st.fulfilment, zone=st.zone or None if st.fulfilment == "delivery" else None,
                 address=st.address if st.fulfilment == "delivery" else None, desired_at=at, payment=st.payment,
-                people=st.people or None, comment=order_comment(conv.lang, st.comments, st.exclude) or None, items_total=total,
+                people=st.people or None, comment=comment_of(conv.lang, st) or None, items_total=total,
                 delivery_free=d.delivery_free, courier_from=d.courier_from, contact=conv.external_id, channel=conv.channel,
                 lang=conv.lang, created_at=now, items=items,
             )

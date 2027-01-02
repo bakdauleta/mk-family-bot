@@ -73,6 +73,8 @@ def gemini(service, *replies) -> tuple[HybridParser, list[httpx.Request]]:
     def answer(request: httpx.Request) -> httpx.Response:
         seen.append(request)
         code, body = queue.pop(0)
+        if code == "hang":
+            raise httpx.ReadTimeout("timeout", request=request)
         if code == 200:
             body = {"candidates": [{"content": {"parts": [{"text": "думаю", "thought": True}, {"text": json.dumps(body, ensure_ascii=False)}]}}]}
         return httpx.Response(code, json=body)
@@ -99,6 +101,23 @@ def test_gemini_second_model_when_limit_is_over(service):
     h, seen = gemini(service, (429, {"error": {"status": "RESOURCE_EXHAUSTED"}}), (200, {"lang": "ru", "intents": ["recommend"], "people": 2}))
     assert h.parse(FREE_TALK, Context()).source == "gemini"
     assert [r.url.path.split("/")[-1] for r in seen] == ["first:generateContent", "second:generateContent"]
+
+
+def test_gemini_hung_model_is_replaced_and_rests(service):
+    good = (200, {"lang": "ru", "intents": ["recommend"], "people": 2})
+    h, seen = gemini(service, ("hang", {}), good, good, ("hang", {}), good)
+    used = lambda: [r.url.path.split("/")[-1].split(":")[0] for r in seen]
+    assert h.parse(FREE_TALK, Context()).source == "gemini" and used() == ["first", "second"] and h.status.failures == 0
+    h.parse(FREE_TALK, Context())
+    assert used()[2:] == ["second"], "Зависшую модель сразу второй раз не ждём"
+    h.parse(FREE_TALK, Context())
+    assert used()[3:] == ["second", "first"], "Если подвела и вторая, снова пробуем первую"
+
+
+def test_gemini_attempt_is_shorter_than_the_whole_wait(service):
+    h, seen = gemini(service, (200, {"lang": "ru"}))
+    h.parse(FREE_TALK, Context())
+    assert seen[0].extensions["timeout"]["read"] == 3.5
 
 
 def test_gemini_wrong_key_falls_back_to_rules(service):

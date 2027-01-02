@@ -1,6 +1,7 @@
 """Каталог в памяти и поиск по нему. Единственный источник блюд и цен для всего бота."""
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from functools import lru_cache
 
@@ -28,12 +29,16 @@ STOP = set(
         "алам аламын аламыз косшы косыныз кос тагы жане мен бен пен тапсырыс тапсырысты беру бергим келеди жегим жегимиз келип тур ишким "
         "не нарсе бирнарсе тамак тамактын тамактар ас ауыз дана порциясы осы сол анау кандай канша турады багасы озиме адамга адам киси "
         "человек человека людей персон персоны чел только просто хотя примерно около где то мой моя мое наш всем всех всё все "
-        "меня тебя него нее них ним мужа жены жене сына дочки дочери ребенка ребенку детям брата друга подруги мамы папы своих себя себе "
+        "сказали сказал сказала говорят говорили слышал слышала бесплатно бесплатный даром конкурентов "
+        "понедельникам вторникам средам четвергам пятницам субботам воскресеньям "
+        "бокал бокала стакан стакана кружка кружку бутылка бутылку бутылки меня тебя него нее них ним мужа жены жене сына дочки дочери ребенка ребенку детям брата друга подруги мамы папы своих себя себе "
         "здарова здорово че чо пожрать похавать хавать пообедать поужинать позавтракать хочется горячее горячего сытное сытного легкое легкого "
         "диета диете подругой подруга другом друзьями друзья женой семьей семья закажите литр прийти придти приду приеду вам вами них "
-        "кредит рассрочку столик стол забронировать бронь популярное популярный домой дом дома посидеть посидим вечеринка вечеринку дома домашнем посидеть посидим вечеринка вечеринку бари барлыгы бирдене пожалуй короче слушай слушайте "
+        "кредит рассрочку столик стол забронировать бронь популярное популярный обязательно домой дом дома посидеть посидим вечеринка вечеринку дома домашнем посидеть посидим вечеринка вечеринку бари барлыгы бирдене пожалуй короче слушай слушайте "
         "вообще именно быстро быстрее срочно вопрос подскажите подскажи скажите скажи интересует интересно романтический романтика голодный голодные "
         "екен бирак гой шыгар енди осылай солай жаксы мумкин болса болсын уйде конак конактар келеди керемет ладно стоп ой "
+        "сделай сделайте сделать сделаете ну если нет придумай придумайте похожее похожую похожий обещал обещали "
+        "прямо вчера кеше тек гана лишь как приехал приехала приехали ел ела ели "
         "люблю любим обожаю предпочитаю предпочитаем нравится лучше "
         "тг тенге теньге kzt рублей т ценой цене самовывоз доставка доставку доставкой бюджет бюджете максимум"
     ).split()
@@ -69,6 +74,15 @@ PROTEIN_WORDS = {"курица": "chicken", "курицу": "chicken", "кури
                  "кониной": "horse", "морепродуктами": "seafood", "морепродуктов": "seafood"}
 
 
+ALCOHOL = ("пиво", "вино", "шампанское", "водка", "коньяк", "виски", "текила", "сидр", "глинтвейн", "мартини", "алкоголь")
+# Чего в меню нет и что предложить вместо: слово слева называем клиенту, справа ищем в базе
+SUBSTITUTES = {
+    **dict.fromkeys(ALCOHOL, "лимонад"),
+    "устрицы": "креветки", "лобстер": "креветки", "краб": "креветки", "мидии": "креветки", "биг мак": "бургер", "бигмак": "бургер", "воппер": "бургер",
+    "хот дог": "сэндвич", "хотдог": "сэндвич", "рибай": "стейк", "мороженое": "десерты",
+}
+
+
 # Слова из названий разделов, по которым блюдо искать нельзя: «а горячий он приедет?»
 GENERIC_CATEGORY = {"меню", "и", "на", "из", "к", "с", "горячие", "холодные", "основные", "блюда", "спешл", "авторский", "компанию", "прохладительные"}
 
@@ -92,6 +106,7 @@ class Item:
     name_tokens: tuple[str, ...] = ()
     cat_tokens: tuple[str, ...] = ()
     norm_name: str = ""
+    inside: str = ""  # описания блюд, из которых собрано комбо: у самих комбо описаний нет
     name_key: tuple[str, ...] = ()
 
     @property
@@ -190,6 +205,12 @@ class Catalog:
             for t in set(it.name_tokens):
                 self.vocab[t] = self.vocab.get(t, 0) + 1
         self._cat_vocab = {t for it in items for t in it.cat_tokens}
+        for it in items:
+            for part in (it.composition or "").split(","):
+                have = {stem(t) for t in norm(part.split("×")[0]).split() if len(t) > 2 and not t.isdigit()}
+                same = [i for i in items if have and not i.composition and i.restaurant == it.restaurant and have <= {stem(t) for t in i.name_tokens}]
+                if same:
+                    it.inside += " " + (min(same, key=lambda i: len(i.name_tokens)).description or "")
         self._cache: dict[str, dict[str, float]] = {}
 
     # ---------- загрузка ----------
@@ -277,6 +298,8 @@ class Catalog:
                 s = max((h.get(nt, 0.0) for nt in it.name_tokens), default=0.0)
                 if s < 0.75:
                     s = max(s, 0.72 * max((x for c in it.cat_tokens if (x := _similar(tok, c)) >= 0.9), default=0.0))
+                if not s and tok in PROTEIN_WORDS and it.has(PROTEIN_WORDS[tok]):
+                    s = 0.72  # «рамен с курицей» это «Чикен рамен»: слова «курица» в названии нет, но в блюде она есть
                 total += s
             score = total / len(toks)
             if score > 0:
@@ -296,13 +319,49 @@ class Catalog:
         out.sort(key=lambda p: (-p[1], len(p[0].name_tokens), p[0].price))
         return out[:limit]
 
+    def substitute(self, query: str) -> tuple[str, list[Item]] | None:
+        """«Два пива»: название для ответа и настоящие позиции, которые можно предложить вместо."""
+        have = [stem(t) for t in norm(query).split()]
+        for name, instead in SUBSTITUTES.items():
+            if all(stem(t) in have for t in norm(name).split()):
+                return name, [i for i, _ in self.search(instead)]
+        return None
+
     def nominative(self, query: str) -> str:
         """«пиццу» → «пицца»: одно слово приводим к форме из меню, чтобы ответ звучал грамотно."""
         toks = query.split()
-        if len(toks) != 1:
+        if len(toks) != 1 or toks[0] == "суши":
             return query
+        if m := re.match(r"(шаурм|шаверм)[а-я]{1,3}$", toks[0]):  # ищем донер, но отвечаем словом гостя
+            return m[1] + "а"
         hits = {w: s for w, s in self._token_hits(SYNONYMS.get(toks[0], toks[0])).items() if s >= 0.95}
-        return max(hits, key=lambda w: (hits[w] == 1.0, self.vocab[w])) if hits else query
+        best = max(hits, key=lambda w: (hits[w] == 1.0, self.vocab[w])) if hits else query
+        return query if best.startswith(query) else best  # «сыр» остаётся сыром, хотя в меню есть только «с сыром»
+
+    def extra_words(self, query: str, items: list[Item]) -> bool:
+        """«Том ям с лобстером», а лобстера нет ни в одном из найденных блюд: значит, именно такого блюда в меню нет."""
+        raw = norm(query).split()
+        absent = {stem(w) for name in SUBSTITUTES for w in norm(name).split()}
+        for prev, tok in zip(["", *raw], raw):
+            added = prev in ("с", "со") and len(tok) > 3 or tok.endswith(("ами", "ями")) or stem(tok) in absent
+            if added and not any(self._mentions(i, tok) for i in items):
+                return True
+        return False
+
+    def other_kind(self, query: str, items: list[Item]) -> bool:
+        """«Шаурма с бараниной» нашла только «Чопшиш из баранины»: общее одно мясо, молча класть в заказ нельзя."""
+        if len({norm(i.name) for i in items}) != 1:
+            return False
+        toks = self.query_tokens(query)
+        in_name = [t for t in toks if any(_similar(t, n) >= 0.75 for n in items[0].name_tokens)]
+        return len(toks) > 1 and toks[0] not in in_name and toks[0] not in ROLE_WORDS and all(t in PROTEIN_WORDS for t in in_name)
+
+    @staticmethod
+    def _mentions(item: Item, token: str) -> bool:
+        tok = SYNONYMS.get(token, token)
+        if item.has(PROTEIN_WORDS.get(tok, "-")):
+            return True
+        return any(_similar(tok, w) >= 0.9 for w in norm(f"{item.name} {item.composition or ''} {item.description or ''}").split())
 
     def title(self, query: str) -> str:
         """Название для ответа: «пиццу ананасами» (предлог убран при разборе) → «пицца с ананасами»."""
@@ -310,7 +369,12 @@ class Catalog:
         if len(toks) < 2:
             return self.nominative(query)
         with_what = ("ами", "ями", "ой", "ей", "ом", "ем")
-        rest = [f"с {t}" if len(t) > 4 and t.endswith(with_what) else self.nominative(t) for t in toks[1:]]
+        small = {"с", "со", "из", "в", "на", "по", "без", "и"}
+        rest = [t if t in small or prev in small or {"с", "со"} & set(toks) else f"с {t}" if len(t) > 4 and t.endswith(with_what) else self.nominative(t)
+                for prev, t in zip(toks, toks[1:])]
+        for k in range(1, len(rest)):  # «самса с курицей и сыром», а не «с курицей с сыром»
+            if rest[k].startswith("с ") and rest[k - 1].startswith(("с ", "и ")):
+                rest[k] = "и " + rest[k][2:]
         return " ".join([self.nominative(toks[0]), *rest])
 
     def same_kind(self, query: str, skip: list[str]) -> list[Item]:

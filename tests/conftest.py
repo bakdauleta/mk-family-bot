@@ -19,10 +19,13 @@ os.environ.update(ANTHROPIC_API_KEY="", GEMINI_API_KEY="", OPERATOR_TOKEN="test-
 
 import openpyxl  # noqa: E402
 import pytest  # noqa: E402
+from sqlalchemy import select  # noqa: E402
 
 from app import clock  # noqa: E402
 from app.config import get_settings  # noqa: E402
-from app.db import Base, engine  # noqa: E402
+from app.db import Base, engine, session_scope  # noqa: E402
+from app.dialog.state import State  # noqa: E402
+from app.models import Conversation  # noqa: E402
 from app.service import BotService  # noqa: E402
 
 XLSX = Path(__file__).resolve().parent.parent / "data" / "MK_Family_menu_database.xlsx"
@@ -77,6 +80,12 @@ class Chat:
             self.log.append(f"> {m}\n{self.last.text}")
             self.verify(self.last.text)
         return self.last.text
+
+    @property
+    def state(self) -> State:
+        """Что бот запомнил в этом диалоге."""
+        with session_scope() as s:
+            return State.model_validate(s.scalar(select(Conversation.state).where(Conversation.external_id == self.sid)) or {})
 
     # ---------- автоматическая сверка каждого ответа ----------
     def verify(self, text: str) -> None:
