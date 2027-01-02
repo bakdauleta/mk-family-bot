@@ -123,6 +123,10 @@ class Parsed(BaseModel):
         self.options = [o for o in self.options if 0 < o <= 50][:20]
         self.dishes = [d for d in self.dishes if d.query.strip()][:15]
         self.remove = [d for d in self.remove if d.query.strip()][:15]
+        if "breakfast" in self.want and (self.people or self.budget) and self.dishes and all(d.query.strip().lower() == "кофе" for d in self.dishes):
+            self.dishes = []  # «позавтракать до 4000, кофе обязательно»: кофе войдёт в завтрак
+            self.intents = [i for i in self.intents if i != "order_dish"]
+            self.add("recommend")
         for d in self.dishes + self.remove:
             d.query = d.query.strip()[:80]
             if d.restaurant not in RESTAURANTS and d.restaurant != AFSONA_ANY:

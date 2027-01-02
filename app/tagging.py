@@ -197,6 +197,9 @@ def compute_tags(*, restaurant: str, category: str, name: str, composition: str 
         for tag in in_desc:
             add(tag, "description")
 
+    if "seafood" in tags and "fish" not in tags and _has(r"краб", f"{full} | {desc}"):
+        add("maybe_fish", "recipe")  # краб-крем и снежный краб обычно делают из рыбного сурими
+
     for tag, named, recipe in (("dairy", DAIRY_NAME, DAIRY_RECIPE), ("nuts", NUTS_NAME, NUTS_RECIPE)):
         if _has(named, n):
             add(tag, "name")

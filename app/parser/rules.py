@@ -11,6 +11,7 @@ import threading
 
 from rapidfuzz import fuzz, process
 
+from .. import clock
 from ..menu import PROTEIN_WORDS, ROLE_WORDS, Catalog
 from ..text import KZ_LETTERS, fold, norm, replace_number_words, stem, words
 from .schema import AFSONA_ANY, Context, Dish, Parsed, TimeRef
@@ -76,6 +77,8 @@ CITY_FIRST = re.compile(rf"^\s*(?:г\.?\s*|город\s+)?(?P<a>{_CITY})\s*(?:,|
 NOT_SOLD = re.compile(r"\b(пив[оауе]|вин[оау]|водк[аиу]|коньяк\w*|виски|шампанск\w+|алкогол\w*)\b")
 ONLY = re.compile(r"\b(?:только|лишь|тек)\b(?!\s+(?:без|вместо|если|мне|я|для|не|бы|что|с\s+\d|к\s+\d|в\s+\d|после|завтра|самовывоз|доставк))|\bгана\b")
 
+WEEKDAYS = (r"понедельник|дуйсенби\w*", r"вторник|сейсенби\w*", r"сред[ауы]|сарсенби\w*", r"четверг|бейсенби\w*", r"пятниц[ауы]|жума(?:да|га)?",
+            r"суббот[ауы]|сенби(?:де|ге)?", r"воскресень[ея]|жексенби\w*")
 CUISINES: list[tuple[str, str]] = [
     (r"паназиат\w*|азиат\w*|азиялык|азия\w*|китайск\w*|корейск\w*|тайск\w*|кытай\s+та\w+|корей\s+та\w+", "asian"),
     (r"японск\w*|жапон\w*", "japanese"),
@@ -263,6 +266,10 @@ class RuleParser:
             p.add("set_qty")
             p.dishes, p.sure = [Dish(query=ctx.known_dishes[0], qty=qty)], True
             return p.clean()
+        if less := self._enough(plain, ctx):
+            p.add("set_qty")
+            p.dishes, p.sure = [less], True
+            return p.clean()
         t = self._other_city(t, p, ctx)
         if ctx.pending == "address" and not p.other_city and self._looks_like_address(raw, t):
             return self._address_answer(raw, t, p, ctx)
@@ -295,6 +302,16 @@ class RuleParser:
             if found and found[0][1] >= 0.95 and query not in ROLE_WORDS:
                 return query
         return ""
+
+    @staticmethod
+    def _enough(plain: str, ctx: Context) -> Dish | None:
+        """«Хватит одного донера», «оставьте 2 самсы»: меняем количество того, что уже в заказе."""
+        m = re.fullmatch(r"\s*(?:(?:ой|нет|а|лучше|тогда|мне|нам)\s+)*(?:хватит|достаточно|оставь\w*)\s+(?:и\s+|только\s+|лишь\s+)?(?P<n>\d{1,2})\s+(?P<q>\D{3,}?)\s*", plain) or \
+            re.fullmatch(r"\s*(?:(?:ой|нет|а|лучше|тогда|мне|нам)\s+)*(?P<n>\d{1,2})\s+(?P<q>\D{3,}?)\s+(?:хватит|достаточно)\s*", plain)
+        if not m or not ctx.has_cart:
+            return None
+        want = {stem(w) for w in m["q"].split()}
+        return Dish(query=m["q"], qty=int(m["n"])) if any(want <= {stem(w) for w in norm(k).split()} for k in ctx.known_dishes) else None
 
     @staticmethod
     def _more_of_same(plain: str, ctx: Context) -> int:
@@ -516,6 +533,9 @@ class RuleParser:
                 p.exclude.append(key)
                 t = re.sub(pat, " ", t)
         t = self._liked(t, p)
+        if re.search(r"\bпозавтрак\w*|\bна\s+завтрак\b", t):
+            p.want.append("breakfast")
+            t = re.sub(r"\bпозавтрак\w*|\bна\s+завтрак\b", " ", t)
         if m := re.search(r"\b(для\s+)?(детей|детям|ребенку|ребенка|детск\w+|балалар\w*|балам\w*)\b(\s+меню)?", t):
             if not self.catalog.search(re.split(r"[,;.?]", t[m.start():])[0]) and not re.search(r"\d\s*(детей|детям)", t):
                 p.want.append("kids")
@@ -574,6 +594,12 @@ class RuleParser:
             cut(m)
         elif m := re.search(r"\b(сегодня|бугин\w*)\b", t):
             cut(m)
+        else:
+            for n, name in enumerate(WEEKDAYS):
+                if m := re.search(rf"\b(?:(?:в|во|на|к)\s+)?(?:эт\w+\s+|(следующ\w+)\s+)?(?:{name})\b", t):
+                    tr.day = (n - clock.now().weekday()) % 7 + (7 if m[1] else 0)
+                    cut(m)
+                    break
         rel = [
             (r"(?:за|в\s+течени[еи])\s+(\d+)\s*мин\w*", lambda m: int(m[1])), (r"(\d+)\s*минут(?:та|\s+ишинде)\b", lambda m: int(m[1])),
             (r"\bза\s+(?:полчаса|пол\s+часа)", lambda m: 30), (r"жарты\s+сагат(?:та|\s+ишинде)\b", lambda m: 30),

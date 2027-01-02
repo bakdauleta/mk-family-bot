@@ -26,8 +26,9 @@ SYSTEM = f"""Ты модуль понимания сообщений для бо
 - «Без лука», «побольше соуса», «позвоните заранее»: это comment, а не exclude.
 - restaurants: официальные названия. «Афсона» без уточнения = "{AFSONA_ANY}" (ресторанов два: AFSONA и Afsona Family). «Афсона Фэмили» = "Afsona Family". «нан» со строчной по-казахски это хлеб, а не ресторан NAN.
 - unknown_restaurant: чужое заведение (KFC, Додо).
-- time.kind: "asap" («как можно скорее»), "relative" с minutes («через час» = 60), "clock" с hour и minute. «7 вечера», «кешкі 7» = hour 19, explicit_part = true. Просто «к 7»: hour 7, explicit_part false. day: 1 завтра, 2 послезавтра, -1 вчера. «Успеете за 15 минут?» = relative 15.
-- address: адрес как написал клиент. zone: "city" («в городе», «қалада») или "suburb" («за городом», Нур-Сити, Келешек, Заречный).
+- time.kind: "asap" («как можно скорее»), "relative" с minutes («через час» = 60), "clock" с hour и minute. «7 вечера», «кешкі 7» = hour 19, explicit_part = true. Просто «к 7»: hour 7, explicit_part false. day: 1 завтра, 2 послезавтра, -1 вчера. Дни недели («в пятницу») не считай и в comment не пиши. «Успеете за 15 минут?» = relative 15.
+- cuisines: «восточная», «шығыс» = "uzbek", не "asian".
+- address: адрес как написал клиент, только если названы улица или дом. Одно название посёлка это zone, а не address. zone: "city" («в городе», «қалада») или "suburb" («за городом», Нур-Сити, Келешек, Заречный).
 - payment: cash, card, kaspi. fulfilment: delivery или pickup («сам заберу», «өзім аламын»).
 - options: номера, если клиент выбирает из списка («1 и 4», «второй»), и в контексте options_count > 0.
 - Вопрос: intent "question" и topic. topic_dish: о каком блюде вопрос. «Плов есть?» это не вопрос, а желание заказать: dishes.

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import time
 from dataclasses import dataclass, field
 
@@ -10,8 +11,9 @@ import httpx
 
 from ..config import Settings
 from ..menu import ROLE_WORDS, _similar
+from ..text import fold
 from .prompt import output_schema, system_prompt
-from .rules import ASK_TOPICS, RuleParser
+from .rules import ASK_TOPICS, WEEKDAYS, RuleParser
 from .schema import SIDE_TOPICS, Context, Parsed
 
 log = logging.getLogger("mk.parser")
@@ -227,6 +229,8 @@ def merge(smart: Parsed, ruled: Parsed, ctx: Context) -> Parsed:
             and not (smart.people or smart.budget or smart.cuisines or smart.restaurants):  # «посоветуйте десерт»: показываем десерты, а не спрашиваем число гостей
         smart.want = [w for w in smart.want if w != ROLE_WORDS[ruled.dishes[0].query]]
         smart.intents, smart.dishes = [i for i in smart.intents if i != "recommend"], ruled.dishes
+    if smart.cuisines and ruled.cuisines:  # «восточная» в базе это AFSONA и Afsona Family, а модель понимает её как азиатскую
+        smart.cuisines = ruled.cuisines
     if ruled.topic == "delivery" and smart.topic in ("", "price"):  # «а доставка сколько стоит?» это не цена блюда
         smart.topic, smart.topic_dish = "delivery", ""
     if smart.topic in SIDE_TOPICS and smart.topic != "discounts" and ruled.dishes and not smart.dishes and not smart.has("discount"):  # блюда из того же сообщения не теряем
@@ -251,6 +255,12 @@ def merge(smart: Parsed, ruled: Parsed, ctx: Context) -> Parsed:
         smart.budget, smart.budget_per_person = ruled.budget, ruled.budget_per_person
     if not smart.time.kind and ruled.time.kind or ruled.time.day < 0:
         smart.time = ruled.time
+    if ruled.time.day > 0 and smart.time.kind != "relative":  # «в пятницу»: дату считает программа, а не модель
+        smart.time.day = ruled.time.day
+        if re.fullmatch(rf"(в |во |на )?({'|'.join(WEEKDAYS)})", fold(smart.comment).strip(" .")):
+            smart.comment = ""
+    if "kids" in smart.want and "kids" not in ruled.want:
+        smart.want.remove("kids")  # «нас шестеро, двое детей»: это состав компании, а не просьба о детском меню для всех
     smart.only = smart.only or ruled.only
     if ruled.other_city:
         smart.other_city = ruled.other_city

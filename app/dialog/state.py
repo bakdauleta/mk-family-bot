@@ -70,6 +70,7 @@ class State(BaseModel):
     time_iso: str = ""
     time_asap: bool = False
     time_checked: bool = False
+    soonest_iso: str = ""  # самое раннее время, которое уже назвали клиенту
     suggested_iso: str = ""
     asked_iso: str = ""  # время, в которое закрыто: вернём его, если клиент сменит доставку на самовывоз
     day_hint: int = 0

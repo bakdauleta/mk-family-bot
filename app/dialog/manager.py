@@ -408,7 +408,15 @@ class _Turn:
             if not st.fulfilment:
                 st.fulfilment = "delivery"
         if p.address:
-            if st.pending == "address" and len(norm(p.address)) < 5:
+            if self.d.delivery.only_place(p.address):
+                auto = self.d.delivery.zone_from_address(p.address) or p.zone
+                if st.pending == "address":
+                    self.say("address_short")
+                elif auto == "suburb" and old_zone != auto:
+                    self.say("zone_auto")
+                st.zone, st.fulfilment, changed = auto or st.zone, st.fulfilment or "delivery", True
+                p.zone, p.address = auto or "", ""
+            elif st.pending == "address" and len(norm(p.address)) < 5:
                 self.say("address_short")
             else:
                 st.address, changed = p.address, True
@@ -632,19 +640,23 @@ class _Turn:
 
     def _notes(self, pr: ProposalState) -> None:
         ex = set(self.st.exclude)
+        side = [x for x in pr.lines if "spicy" in ex and self.item(x.item_id).has("pepper_side")]
         if self.st.allergy:
             self._note_allergy()
         elif "meat" in ex:
             self.say("note_veg")
         elif "spicy" in ex and not ex - {"spicy"}:
-            self.say("note_mild" if all(self.item(x.item_id).has("mild") for x in pr.lines) else "note_spicy")
+            if not all(self.item(x.item_id).has("mild") for x in pr.lines):
+                self.say("note_spicy")
+            elif not side:
+                self.say("note_mild")
         elif "dairy" in ex and not ex - {"dairy"}:
             self.say("note_dairy")
         elif ex:
             self.say("note_generic")
         if "pork" in ex:
             self.say("note_pork")
-        if "spicy" in ex and (side := [x for x in pr.lines if self.item(x.item_id).has("pepper_side")]):
+        if side:
             self.say("note_pepper", items=", ".join(f"«{self.item(x.item_id).title}»" for x in side))
 
     @staticmethod
@@ -1088,6 +1100,8 @@ class _Turn:
                 same = [i for i in sec.item_ids if self.item(i).restaurant in st.carts]
                 word = norm(sec.query).split()[:1]
                 sure = word and stem(word[0])[:6] == stem(self.item(same[0]).name_tokens[0])[:6] if same else False
+                if same and word and self.item(same[0]).role == "drink":  # «кола» это «Кока-Кола»
+                    sure = sure or stem(word[0]) in {stem(t) for t in self.item(same[0]).name_tokens}
                 if len(same) == 1 and sure and same != sec.item_ids:
                     it = self.item(same[0])
                     line = Line(item_id=it.id, qty=self._qty(sec, it))
@@ -1302,7 +1316,7 @@ class _Turn:
         rests, every = self._time_scope()
         way = self.st.fulfilment or "delivery"
         soon = self._common_earliest(None, rests, way) if every else min(self._common_earliest(None, [r], way) for r in rests)
-        text = when(self.lang, soon, self.now)
+        text, self.st.soonest_iso = when(self.lang, soon, self.now), soon.isoformat()
         if text not in self.st.last_bot and not any(text in x for x in self.out):
             self.out.insert(0, tr(self.lang, "time_soonest", when=text, mins=self.d.schedule.min_minutes))
 
@@ -1348,7 +1362,10 @@ class _Turn:
         """Проверяет время по каждому ресторану. False: предложили ближайшее и ждём ответа."""
         st = self.st
         if st.time_asap:
-            st.time_iso, st.time_checked = self._common_earliest().isoformat(), True
+            soon = self._common_earliest()
+            if st.soonest_iso and abs(soon - datetime.fromisoformat(st.soonest_iso)) >= timedelta(minutes=30):
+                self.say("time_soonest", when=when(self.lang, soon, self.now), mins=self.d.schedule.min_minutes)  # у выбранного ресторана время другое
+            st.time_iso, st.time_checked, st.soonest_iso = soon.isoformat(), True, soon.isoformat()
             return True
         self._time_answered = True
         if bad := self._time_problem():

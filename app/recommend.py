@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import math
+import re
 from dataclasses import dataclass, field
 from datetime import datetime
 from itertools import combinations
@@ -68,6 +69,11 @@ def allowed(item: Item, exclude: set[str]) -> bool:
     return True
 
 
+# Хлеб предлагаем к супу и мясу, но не к рамену, роллам и блюдам, где он уже есть
+BREAD_WITH = re.compile(r"кебаб|шашлык|чопшиш|плов|лагман|манты|куырдак|бешбармак|пельмен|жарко|казан|стейк|котлет")
+HAS_BREAD = re.compile(r"лепеш|хлеб|багет|чиабат|тост|гренк|донер|дурум|бургер|сэндвич|пиде|пицц|хачапур|самса|чебурек|баурсак|симит|ролл")
+RICE = re.compile(r"плов|\bрис|\bвок|wok|лапша|рамен")
+COFFEE = {"капучино", "американо", "латте", "кофе"}
 FREE_DELIVERY_ROLES = ("drink", "dessert", "salad", "side", "snack", "pastry", "bread")
 FREE_DELIVERY_NEAR = 2500  # если не хватает больше, не предлагаем добирать до бесплатной доставки
 FREE_DELIVERY_EXTRA = 1500  # насколько дороже нехватки может быть позиция, которую предлагаем ради бесплатной доставки
@@ -337,7 +343,9 @@ class Recommender:
             return False
 
         if not has_combo:
-            add_first(self.drink_options(pool, people))
+            morning = sorted((i for i in pool if i.role == "drink" and i.price <= 2000 and COFFEE & set(i.name_tokens)),
+                             key=lambda i: (i.price, i.id)) if "breakfast" in prefs.want else []
+            add_first([(i, people) for i in morning] + self.drink_options(pool, people))
         salads = sorted((i for i in pool if i.role == "salad"), key=lambda i: (i.price, i.id))
         breads = sorted((i for i in pool if i.role == "bread"), key=lambda i: (i.price, i.id))
         sides = sorted((i for i in pool if i.role == "side"), key=lambda i: (i.price, i.id))
@@ -372,6 +380,8 @@ class Recommender:
             score += 0.18
         if "drink" in roles or combo:
             score += 0.12
+        if "breakfast" in prefs.want and any(i.role == "drink" and COFFEE & set(i.name_tokens) for i, _ in items):
+            score += 0.3  # завтрак с кофе лучше, чем с колой
         if "salad" in roles or combo:
             score += 0.08
         mains = [i for i, _ in items if i.role in ("main", "combo", "soup", "breakfast")]
@@ -440,8 +450,21 @@ class Recommender:
         composition = " ".join((i.composition or "").lower() for i in items)
         has_drink = "drink" in roles or any(w in composition for w in ("кола", "компот", "айс ти", "чай", "морс"))
 
+        words = norm(f"{names} {composition}")
+        asian = any(i.has("c:asian") for i in items)
+        soup = any(i.role == "soup" and not i.has("c:asian") for i in items)
+
+        def suits(i: Item) -> bool:
+            if i.norm_name.endswith("к супу"):
+                return soup
+            if i.role == "bread":
+                return "bread" not in roles and not HAS_BREAD.search(words) and bool(soup or not asian and BREAD_WITH.search(words))
+            if i.role == "side":
+                return not ("фри" in i.name_tokens and "фри" in words or "рис" in i.name_tokens and RICE.search(words))
+            return True
+
         def pick(role: str, *hints: str) -> list[Item]:
-            opts = [i for i in pool if i.role == role and i.price <= 4000]
+            opts = [i for i in pool if i.role == role and i.price <= 4000 and suits(i)]
             opts.sort(key=lambda i: (bool({"вода", "бонаква", "боржоми"} & set(i.name_tokens)), next((k for k, h in enumerate(hints) if h in i.norm_name), 99), i.price, i.id))
             return opts
 
@@ -461,7 +484,7 @@ class Recommender:
         if "salad" not in roles and "салат" not in composition and roles & {"main", "soup", "combo"}:
             order += pick("salad", "ачичук", "чобан", "цезарь")
         order += pick("dessert", "чизкейк", "торт", "пирожное", "пахлава")
-        order += pick("bread", "лепешка") + pick("side", "фри") + pick("snack") + pick("pastry")
+        order += pick("bread", "лепешка") + (pick("snack") + pick("side", "фри") if asian else pick("side", "фри") + pick("snack")) + pick("pastry")
         if not order:
             order = sorted((i for i in pool if i.role == "main"), key=lambda i: i.price)
 
@@ -469,7 +492,7 @@ class Recommender:
             return math.ceil(n / 4) if i.role == "drink" and (i.volume or 0) >= 900 else 1
 
         if 0 < missing <= FREE_DELIVERY_NEAR:
-            sides = [i for i in pool if i.role in FREE_DELIVERY_ROLES and not (n == 1 and (i.volume or 0) >= 900)]
+            sides = [i for i in pool if i.role in FREE_DELIVERY_ROLES and (soup or not i.norm_name.endswith("к супу")) and not (n == 1 and (i.volume or 0) >= 900)]
             closing = [i for i in sides if missing <= i.price * qty(i) <= missing + FREE_DELIVERY_EXTRA]
             if closing:
                 best = min(closing, key=lambda i: (i.role in roles, i.price * qty(i), i.id))
@@ -478,6 +501,10 @@ class Recommender:
             for i in order:
                 if i.price * qty(i) <= room:
                     return i, qty(i), True
-            cheapest = min(order, key=lambda i: i.price, default=None)
+            drinks = [i for i in pick("drink") if i.volume and not {"вода", "бонаква", "боржоми"} & set(i.name_tokens)]  # напиток уже есть, но второй лучше, чем выход за бюджет
+            for i in drinks:
+                if i.price <= room:
+                    return i, 1, True
+            cheapest = min(order + drinks, key=lambda i: i.price, default=None)
             return (cheapest, 1, False) if cheapest else None
         return (order[0], qty(order[0]), True) if order else None

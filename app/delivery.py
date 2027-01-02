@@ -1,10 +1,11 @@
 """Стоимость доставки. Пороги берутся из листа delivery."""
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 
 from .menu import Catalog
-from .text import norm
+from .text import fold, norm
 
 
 @dataclass(frozen=True)
@@ -29,6 +30,13 @@ class Delivery:
         if subtotal >= threshold:
             return DeliveryQuote(True, 0, threshold, 0)
         return DeliveryQuote(False, self.courier_from, threshold, threshold - subtotal)
+
+    @staticmethod
+    def only_place(address: str) -> bool:
+        """«Заречный», «пос. Келешек»: посёлок назван, а улицы и дома нет, курьеру этого мало."""
+        rest = re.sub(r"(нур\s*-?\s*сити|келешек|заречн)\w*(\s*-\s*\d+)?|за\s*город\w*|пригород\w*|актобе|\b(пос|поселок|поселке|село|селе|мкр|микрорайон\w*|город\w*|в|на|г)\b",
+                      " ", fold(address))
+        return not re.search(r"\w", rest)
 
     def zone_from_address(self, address: str) -> str | None:
         """Если в адресе названо место из списка пригородов, зона известна точно."""

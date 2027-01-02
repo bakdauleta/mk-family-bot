@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import re
 import threading
+from datetime import datetime
 
 import pytest
 
@@ -786,3 +787,132 @@ def test_price_question_is_not_an_attack(chat, phrase):
 @pytest.mark.parametrize("phrase,kazakh", [("донер 2000 тенге", False), ("плов 500 тенге", False), ("плов 5000 теңге", True), ("маған 3000 тенгеге тамак керек", True)])
 def test_word_tenge_does_not_switch_the_language(chat, phrase, kazakh):
     assert bool(re.search("[әғқңөұүһі]", chat(phrase))) == kazakh
+
+
+# ---------- уровень 1: заказ до оператора ----------
+@pytest.mark.parametrize("phrase", ["Нас шестеро, хотим восточную кухню до 30000", "Төрт адамға шығыс тағамдары керек, бюджет 20000"])
+def test_eastern_cuisine_is_afsona_even_if_ai_says_asian(service, phrase):
+    from app.parser.llm import merge
+    from app.parser.schema import Context, Parsed
+
+    ruled = service.parser.rules.parse(phrase, Context())
+    got = merge(Parsed(intents=["recommend"], cuisines=["asian"], people=ruled.people, budget=ruled.budget), ruled, Context())
+    assert got.cuisines == ["uzbek"]
+
+
+def test_eastern_cuisine_restaurant(chat):
+    assert "*AFSONA*" in chat("Нас шестеро, хотим восточную кухню до 30000") or "*Afsona Family*" in chat.last.text
+    assert "Wok Point" not in chat.last.text
+
+
+@pytest.mark.parametrize("place", ["Заречный", "Заречный-2", "пос. Келешек", "Нур-Сити", "Нұр-Сити", "за городом"])
+def test_suburb_name_alone_is_not_an_address(service, place):
+    assert service.delivery.only_place(place)
+
+
+@pytest.mark.parametrize("address", ["Заречный-2, дом 5", "Нур-Сити, дом 14", "Келешек, Достык 5", "Абая 10, кв 5", "Заречный 5"])
+def test_full_address_is_accepted(service, address):
+    assert not service.delivery.only_place(address)
+
+
+def test_house_is_asked_after_suburb(chat):
+    chat("плов чайханский из AFSONA, доставка в Заречный", "к 19:00", "нет")
+    assert chat.pending == "address", chat.last.text
+    assert "коротк" in chat("Заречный") and chat.pending == "address"
+    chat("Заречный-2, дом 5")
+    assert chat.pending == "payment"
+    assert "Доставка (за городом): Заречный-2, дом 5" in chat("каспи")
+
+
+def test_soonest_time_is_renamed_for_chosen_restaurant(chat):
+    chat.at("2026-12-28 23:20")
+    assert "завтра в 10:00" in chat("Хочу пиццу на двоих до 8000, привезите прямо сейчас")
+    assert "завтра в 11:00" in chat("первый", "в городе"), chat.last.text
+
+
+def _extras(service, rest, dish):
+    """Всё, что бот предложит к блюду, если каждый раз отказываться."""
+    rec, item = service.recommender, next(i for i in service.catalog.of(rest) if i.name == dish)
+    declined, names = set(), []
+    while (got := rec.upsell(rest, [(item.id, 1)], declined, set(), 1, None)) and len(names) < 40:
+        declined.add(got[0].id)
+        names.append((got[0].name, got[0].role))
+    return names
+
+
+def test_extra_fits_the_dish(service):
+    assert not any("к супу" in n for n, _ in _extras(service, "Traveler's Coffee", "Пельмени со сметаной"))
+    assert not any(role == "bread" for _, role in _extras(service, "Wok Point", "Чиз рамен"))
+    assert not any(role == "bread" for _, role in _extras(service, "Taksim Fast Food", "Кебаб на двоих")), "лепёшка уже в наборе"
+    assert any(role == "bread" for _, role in _extras(service, "AFSONA", "Плов чайханский"))
+
+
+def test_crab_cream_is_not_offered_without_fish(service):
+    from app.recommend import allowed
+
+    roll = next(i for i in service.catalog.of("Wok Point") if i.name == "Краб-крем ролл")
+    assert not allowed(roll, {"fish"})
+
+
+def test_kids_in_company_are_not_kids_menu_for_all(service):
+    from app.parser.llm import merge
+    from app.parser.schema import Context, Parsed
+
+    ruled = service.parser.rules.parse("Нас шестеро, двое детей, хотим восточную кухню до 30000", Context())
+    got = merge(Parsed(intents=["recommend"], want=["kids"], people=6, budget=30000), ruled, Context())
+    assert "kids" not in got.want
+    ruled = service.parser.rules.parse("есть что-нибудь для детей?", Context())
+    assert "kids" in merge(Parsed(intents=["recommend"], want=["kids"]), ruled, Context()).want
+
+
+@pytest.mark.parametrize("phrase,day", [("в пятницу", 4), ("на субботу", 5), ("в среду", 2), ("в следующую пятницу", 11), ("жұмада", 4), ("сенбіге", 5), ("в понедельник", 0)])
+def test_weekday_is_a_date(service, phrase, day):
+    from app import clock
+    from app.parser.schema import Context
+
+    clock.set_fixed(datetime(2026, 12, 28, 14, 0))  # понедельник
+    try:
+        assert service.parser.rules.parse(f"{phrase} к 18:00", Context(pending="time")).time.day == day
+    finally:
+        clock.set_fixed(None)
+
+
+def test_order_for_friday(chat):
+    chat.at("2026-12-28 14:00")
+    chat("Корпоратив на 20 человек в пятницу, бюджет 150 тысяч, казахская кухня", "беру", "доставка", "в городе")
+    assert "1 января" in chat.last.text and chat.pending == "time", chat.last.text
+    chat("к 18:00", "нет", "Абая 10, кв 5")
+    assert "1 января в 18:00" in chat("каспи")
+
+
+@pytest.mark.parametrize("phrase", ["ой, хватит одного донера", "одного донера хватит", "оставьте один сэндвич-донер"])
+def test_less_of_the_same(chat, phrase):
+    chat("Два сэндвич-донера с курицей и айран из Taksim")
+    chat(phrase)
+    qty = {x["name"]: x["qty"] for c in chat.last.cart for x in c["items"]}
+    assert qty["Сэндвич-донер курица"] == 1 and len(qty) == 2, chat.last.text
+
+
+def test_cola_is_added_with_the_burger(chat):
+    chat("Бургер и колу")
+    text = chat("первый")
+    assert "Чикенбургер" in text and "Кока-Кола" in text and chat.pending == "fulfilment", text
+
+
+@pytest.mark.parametrize("phrase", ["Хочу позавтракать, на одного до 4000", "Хочу позавтракать, на одного до 4000, кофе обязательно"])
+def test_breakfast_for_one(chat, phrase):
+    """Завтрак из раздела завтраков и кофе к нему, а не вафли с колой."""
+    chat.at("2026-12-28 09:05")
+    chat(phrase)
+    assert chat.pending == "proposal", chat.last.text
+    chat("беру")
+    rest, names = next((c["restaurant"], [x["name"] for x in c["items"]]) for c in chat.last.cart)
+    items = [i for i in chat.svc.catalog.of(rest) if i.name in names]
+    assert any(i.role == "breakfast" for i in items) and any({"капучино", "американо", "латте", "кофе"} & set(i.name_tokens) for i in items), names
+
+
+def test_second_drink_rather_than_over_budget(service):
+    rec, items = service.recommender, {i.name: i for i in service.catalog.of("Afsona Family")}
+    cart = [(items["Ташкентский на двоих"].id, 1), (items["Мангал на двоих"].id, 1)]
+    got = rec.upsell("Afsona Family", cart, set(), set(), 4, 2020)
+    assert got and got[2], got and (got[0].name, got[0].price)
