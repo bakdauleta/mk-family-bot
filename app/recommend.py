@@ -69,6 +69,7 @@ def allowed(item: Item, exclude: set[str]) -> bool:
 
 
 FREE_DELIVERY_ROLES = ("drink", "dessert", "salad", "side", "snack", "pastry", "bread")
+FREE_DELIVERY_NEAR = 2500  # если не хватает больше, не предлагаем добирать до бесплатной доставки
 FREE_DELIVERY_EXTRA = 1500  # насколько дороже нехватки может быть позиция, которую предлагаем ради бесплатной доставки
 
 
@@ -467,7 +468,7 @@ class Recommender:
         def qty(i: Item) -> int:
             return math.ceil(n / 4) if i.role == "drink" and (i.volume or 0) >= 900 else 1
 
-        if missing:
+        if 0 < missing <= FREE_DELIVERY_NEAR:
             sides = [i for i in pool if i.role in FREE_DELIVERY_ROLES and not (n == 1 and (i.volume or 0) >= 900)]
             closing = [i for i in sides if missing <= i.price * qty(i) <= missing + FREE_DELIVERY_EXTRA]
             if closing:

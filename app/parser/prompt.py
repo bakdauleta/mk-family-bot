@@ -90,6 +90,8 @@ EXAMPLES: list[tuple[str, str, dict]] = [
     ("", "в плове чайханском есть говядина?", {"lang": "ru", "intents": ["question"], "topic": "composition", "topic_dish": "плов чайханский",
                                                "ask": ["beef"]}),
     ("", "из чего у вас лагман гуйру", {"lang": "ru", "intents": ["question"], "topic": "composition", "topic_dish": "лагман гуйру"}),
+    ("", "плов чайханский и самсу, а доставка в Нур-Сити сколько?", {"lang": "ru", "intents": ["order_dish", "question"], "topic": "delivery", "zone": "suburb",
+                                                                      "dishes": [{"query": "плов чайханский"}, {"query": "самса"}]}),
     ("", "почём манты", {"lang": "ru", "intents": ["question"], "topic": "price", "topic_dish": "манты"}),
     ("people", "нас с женой двое плюс двое детей", {"lang": "ru", "intents": ["recommend"], "people": 4}),
     ("pref", "да мне всё равно", {"lang": "ru", "want": ["no_preference"]}),

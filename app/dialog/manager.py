@@ -409,13 +409,13 @@ class _Turn:
             rest = self._branch_needed()
             branches = self.catalog.restaurants[rest].branches if rest else []
             if rest and p.options[0] <= len(branches):
-                st.branches[rest] = branches[p.options[0] - 1].address
+                st.branches[rest], st.time_checked = branches[p.options[0] - 1].address, False
                 p.options, changed = [], True
         elif st.pending == "branch" and (rest := self._branch_needed()):
             nums = re.findall(r"\d+[а-я]?", norm(self.p.address or " ".join(d.query for d in self.p.dishes)))
             for b in self.catalog.restaurants[rest].branches:
                 if any(n and n in norm(b.address).split() for n in nums):
-                    st.branches[rest], changed = b.address, True
+                    st.branches[rest], st.time_checked, changed = b.address, False, True
                     self.p.dishes, st.address = [], ""
         return changed
 
@@ -1528,6 +1528,10 @@ class _Turn:
                                       for r in rests or list(cat.restaurants)))
         elif topic == "delivery":
             d = self.d.delivery
+            if p.zone:
+                free = d.free_suburb if p.zone == "suburb" else d.free_city
+                self.say("delivery_suburb" if p.zone == "suburb" else "delivery_city", free=money(free), fee=money(d.courier_from), dhours=dhours)
+                return True
             self.say("delivery_info", city=money(d.free_city), suburb=money(d.free_suburb), fee=money(d.courier_from),
                      suburbs=", ".join(d.suburbs), dhours=dhours, mins=sch.min_minutes)
         elif topic == "min_time":
@@ -1537,6 +1541,9 @@ class _Turn:
             self.say("payment_info")
         elif topic in ("halal", "booking"):
             self.say(topic)
+        elif topic == "restaurants" and p.cuisines and (fit := self.d.rec.match_restaurants(Prefs(cuisines=p.cuisines), self.now)):
+            self.say("rest_fit")
+            self.out.append("\n".join(tr(self.lang, "rest_line", rest=r, cuisine=self.cuisine(r)) for r, _ in fit))
         elif topic == "restaurants":
             self.say("rest_list")
             self.out.append("\n".join(tr(self.lang, "rest_line", rest=r, cuisine=self.cuisine(r)) for r in cat.restaurants))

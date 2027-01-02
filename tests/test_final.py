@@ -399,3 +399,32 @@ def test_ai_vegetarians_with_children_get_a_normal_set(chat, ai):
 def test_chicken_ramen_is_found(chat):
     text = chat("рамен с курицей")
     assert "Чикен рамен" in text and "нет" not in text.split("\n")[0]
+
+
+# ==================== объединение с веткой feedback ====================
+@pytest.mark.parametrize("phrase,there,absent", [("какие рестораны у вас есть с казахской кухней?", "*Sarqyt*", "*Friday*"),
+                                                 ("какие у вас рестораны с турецкой кухней?", "*Taksim Fast Food*", "*Wok Point*")])
+def test_restaurants_of_one_cuisine(chat, phrase, there, absent):
+    text = chat(phrase)
+    assert there in text and absent not in text
+
+
+@pytest.mark.parametrize("phrase", ["часов в 19 вечера", "после 19", "завтра примерно 15"])
+def test_time_is_not_an_address(chat, phrase):
+    chat("плов чайханский", "доставка в городе", phrase)
+    assert chat.pending != "payment" and "Доставка (город)" not in chat.last.text
+    if chat.pending == "time":
+        chat("19:00")
+    chat("нет")
+    assert chat.pending == "address", "Адреса ещё не было"
+
+
+def test_far_from_free_delivery_gets_an_ordinary_offer(chat):
+    text = chat("плов чайханский из AFSONA, доставка в городе к 19:00")
+    assert chat.pending == "upsell" and "До бесплатной доставки не хватает" not in text
+
+
+@pytest.mark.parametrize("phrase", ["Маған палау керек, Нур-Ситиге жеткізу қанша тұрады?", "плов чайханский, Нұр-Ситиге жеткізесіздер ме?"])
+def test_kazakh_ending_of_a_suburb_is_not_a_dish(chat, phrase):
+    text = chat(phrase)
+    assert "15 000" in text and "«ге»" not in text

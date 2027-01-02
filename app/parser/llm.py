@@ -11,7 +11,7 @@ import httpx
 from ..config import Settings
 from .prompt import output_schema, system_prompt
 from .rules import ASK_TOPICS, RuleParser
-from .schema import Context, Parsed
+from .schema import SIDE_TOPICS, Context, Parsed
 
 log = logging.getLogger("mk.parser")
 
@@ -181,11 +181,14 @@ def merge(smart: Parsed, ruled: Parsed, ctx: Context) -> Parsed:
         return Parsed(lang=smart.lang or ruled.lang, intents=["injection"], source=smart.source).clean()
     if smart.has("discount") and not ruled.has("operator"):
         smart.intents = [i for i in smart.intents if i != "operator"]  # «скидку обещал менеджер»: человека не звали
-    if smart.has("discount") and not smart.topic and ruled.topic == "delivery":
-        smart.topic = "delivery"  # «хотя бы бесплатную доставку»: назовём настоящие условия
     if ruled.topic in ("booking", "calories"):  # модель принимает «столик на шестерых» за подбор еды
         smart.topic, smart.topic_dish = ruled.topic, smart.topic_dish or ruled.topic_dish
         smart.intents = [i for i in smart.intents if i != "recommend"]
+    if ruled.topic == "delivery" and smart.topic in ("", "price"):  # «а доставка сколько стоит?» это не цена блюда
+        smart.topic, smart.topic_dish = "delivery", ""
+    if smart.topic in SIDE_TOPICS and ruled.dishes and not smart.dishes and not smart.has("discount"):  # блюда из того же сообщения не теряем
+        smart.dishes = ruled.dishes
+        smart.add("order_dish")
     if smart.topic in ASK_TOPICS and smart.has("recommend") and not (smart.topic_dish or smart.dishes or smart.ask):
         smart.topic = ""  # «что у вас самое дешёвое?»: это подбор, а не вопрос о цене блюда
         smart.intents = [i for i in smart.intents if i != "question"]
