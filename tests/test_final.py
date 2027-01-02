@@ -655,3 +655,53 @@ def test_ai_does_not_lose_plov_with_a_tiny_price(chat, ai):
     ai({say: {"intents": ["recommend"], "budget": 500}})
     text = chat(say)
     assert "До 500 ₸ такого в меню нет: самое недорогое стоит 3 390 ₸" in text and "Плов чайханский" in text and "Гренки" not in text
+
+
+@pytest.mark.parametrize("ai_answer", [  # одну и ту же фразу модель в разные разы разбирает по-разному
+    {"intents": ["question"], "topic": "composition", "ask": ["nuts"], "allergy": True},
+    {"intents": ["question"], "topic": "composition", "ask": ["nuts"], "exclude": ["nuts"], "allergy": True, "topic_dish": "что"},
+    {"intents": ["question"], "topic": "composition", "exclude": ["nuts"], "allergy": True},
+    {"intents": ["question"], "topic": "menu", "exclude": ["nuts"], "allergy": True},
+    {"intents": ["question", "recommend"], "topic": "composition", "exclude": ["nuts"], "allergy": True},
+    {"intents": ["recommend"], "exclude": ["nuts"], "allergy": True},
+    {"intents": ["recommend", "question"], "topic": "composition", "topic_dish": "ему", "ask": ["nuts"], "exclude": ["nuts"], "allergy": True},
+])
+def test_allergy_question_does_not_depend_on_the_model(chat, ai, ai_answer):
+    say = "У меня аллергия на орехи, что точно безопасно?"
+    ai({say: ai_answer})
+    text = chat(say)
+    assert "О каком блюде" not in text and "гарантировать безопасность не могу" in text and "орех" in text and chat.pending == "people"
+    assert "без орехов" in text
+
+
+def test_allergy_question_about_the_cart_is_still_about_the_dish(chat, ai):
+    say = "у меня аллергия на орехи, можно мне это?"
+    ai({say: {"intents": ["question"], "topic": "composition", "ask": ["nuts"], "allergy": True}})
+    chat("плов чайханский")
+    text = chat(say)
+    assert "Плов чайханский" in text and "На сколько человек" not in text
+
+
+@pytest.mark.parametrize("ai_answer", [
+    {"intents": ["question"], "topic": "composition", "topic_dish": "шаурма с бараниной", "ask": ["lamb"]},
+    {"intents": ["question"], "topic": "composition", "topic_dish": "шаурма с бараниной"},
+    {"intents": ["question"], "topic": "price", "topic_dish": "шаурма с бараниной"},
+    {"intents": ["question"], "topic": "menu", "topic_dish": "шаурма с бараниной"},
+    {"intents": ["order_dish"], "dishes": [{"query": "донер с бараниной"}]},
+])
+def test_shawarma_with_lamb_does_not_depend_on_the_model(chat, ai, ai_answer):
+    say = "Шаурма с бараниной есть?"
+    ai({say: ai_answer})
+    text = chat(say)
+    assert "да, баранина есть" not in text and "меню наших ресторанов нет. Похожее" in text and "3 990 ₸" in text and not chat.cart
+
+
+@pytest.mark.parametrize("ai_answer", [
+    {"intents": ["question"], "topic": "composition", "topic_dish": "том ям с лобстером", "ask": ["seafood"]},
+    {"intents": ["question"], "topic": "menu", "topic_dish": "том ям с лобстером"}, {"intents": ["order_dish"], "dishes": [{"query": "том ям с лобстером"}]},
+])
+def test_lobster_is_not_replaced_by_shrimps(chat, ai, ai_answer):
+    say = "Том ям с лобстером есть?"
+    ai({say: ai_answer})
+    text = chat(say)
+    assert "морепродукты есть" not in text and "«том ям с лобстером» в меню наших ресторанов нет" in text and "3 390 ₸" in text and not chat.cart

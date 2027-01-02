@@ -185,6 +185,12 @@ class _Turn:
         if p.topic in ("price", "menu") and p.budget and not (p.topic_dish or p.dishes):  # «что у вас есть до 200 тенге?»: это подбор
             p.topic, p.intents = "", [i for i in p.intents if i != "question"]
             p.add("recommend")
+        if not set(self.catalog.query_tokens(p.topic_dish)) - PRONOUNS:  # «что ему можно?»: «ему» это не блюдо
+            p.topic_dish = ""
+        if p.topic in ("composition", "menu") and (p.allergy or p.exclude) and not (p.dishes or p.restaurants or p.topic_dish) and not (p.topic == "composition" and self._dish_items()):
+            # «аллергия на орехи, что безопасно?»: блюдо ещё не названо, значит, это подбор, а не вопрос о составе
+            p.topic, p.ask, p.intents = "", [], [i for i in p.intents if i != "question"]
+            p.add("recommend")
         slots: bool | None = None
         if p.has("question") and p.topic:
             slots = self._merge_checkout()
@@ -978,7 +984,7 @@ class _Turn:
             return None
 
         items = [i for i, _ in found]
-        if cat.extra_words(dish.query, items) or len({norm(i.name) for i in items}) == 1 and cat.other_kind(dish.query, items[0]):  # «том ям с лобстером»: честно говорим, что такого нет, и показываем настоящие
+        if cat.extra_words(dish.query, items) or cat.other_kind(dish.query, items):  # «том ям с лобстером»: честно говорим, что такого нет, и показываем настоящие
             st.sections.append(self._section(tr(self.lang, "not_found_near", q=shown_q), dish.qty, items))
             return None
         ours = [(r, x) for r, ls in st.carts.items() for x in ls if any(i.id == x.item_id for i in items)]
@@ -1691,7 +1697,8 @@ class _Turn:
     def _answer_dish(self, topic: str) -> bool:
         p, st = self.p, self.st
         items = self._dish_items()
-        if p.topic_dish and not items:  # «плов с креветками есть?»: говорим «нет» и показываем настоящие пловы
+        absent = self.catalog.other_kind(p.topic_dish, items) or self.catalog.extra_words(p.topic_dish, items)
+        if p.topic_dish and (not items or absent):  # «плов с креветками есть?»: говорим «нет» и показываем настоящие пловы
             self._offered, self._together = [], []
             self._resolve(Dish(query=p.topic_dish))
             self._to_list = True
@@ -1747,6 +1754,9 @@ def shorten(text: str, limit: int) -> str:
     """Описание целиком, а длинное до конца последнего слова."""
     text = " ".join(text.split()).rstrip(". !")
     return text if len(text) <= limit else text[:limit].rsplit(" ", 1)[0].rstrip(" ,;:—-") + "…"
+
+
+PRONOUNS = set("ему ей им нам вам мне ребенку ребенок детям сыну дочке дочери мужу жене маме папе гостю гостям подруге другу это этого маган оган балама бизге".split())
 
 
 class _Done(Exception):

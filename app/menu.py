@@ -341,10 +341,12 @@ class Catalog:
                 return True
         return False
 
-    def other_kind(self, query: str, item: Item) -> bool:
+    def other_kind(self, query: str, items: list[Item]) -> bool:
         """«Шаурма с бараниной» нашла только «Чопшиш из баранины»: общее одно мясо, молча класть в заказ нельзя."""
+        if len({norm(i.name) for i in items}) != 1:
+            return False
         toks = self.query_tokens(query)
-        in_name = [t for t in toks if any(_similar(t, n) >= 0.75 for n in item.name_tokens)]
+        in_name = [t for t in toks if any(_similar(t, n) >= 0.75 for n in items[0].name_tokens)]
         return len(toks) > 1 and toks[0] not in in_name and toks[0] not in ROLE_WORDS and all(t in PROTEIN_WORDS for t in in_name)
 
     @staticmethod
