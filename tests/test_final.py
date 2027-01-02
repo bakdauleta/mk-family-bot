@@ -1106,3 +1106,10 @@ def test_model_looks_for_a_dish_in_a_question_about_restaurants():
     smart = Parsed(intents=["order_dish"], dishes=[{"query": "сразу", "qty": 2}], source="gemini")
     got = merge(smart, Parsed(intents=["question"], topic="several"), Context())
     assert got.topic == "several" and not got.dishes and got.intents == ["question"]
+
+
+def test_model_calls_diabetes_an_allergy(chat, ai):
+    say = "У меня диабет, что без сахара есть?"
+    ai({say: {"intents": ["recommend"], "exclude": ["sugar"], "allergy": True}})
+    text = chat(say)
+    assert "Содержание сахара в меню не указано" in text and "аллерги" not in text.lower() and not chat.state.allergy, text

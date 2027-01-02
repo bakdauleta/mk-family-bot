@@ -281,7 +281,7 @@ def merge(smart: Parsed, ruled: Parsed, ctx: Context) -> Parsed:
     if ctx.options_count == 0:
         smart.options = []
     smart.ask = smart.ask or ruled.ask
-    smart.allergy = smart.allergy or ruled.allergy
+    smart.allergy = ruled.allergy or smart.allergy and "sugar" not in ruled.exclude  # диабет это не аллергия, ответ о нём другой
     if ruled.ask and not (ruled.topic_dish or ruled.dishes) and ctx.known_dishes:  # «а в этом точно нет говядины?»: речь о том, что уже предложили
         smart.topic_dish, smart.dishes = "", []
     if smart.ask and not smart.topic_dish and not smart.dishes:
