@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 
 from . import clock, tagging
 from .models import (Branch, CartItem, DeliveryRule, ImportLog, MenuItem, MenuTag, Restaurant)
-from .tagging import BASE_PROTEIN, compute_tags
+from .tagging import BASE_PROTEIN, MORE_LIMITS, compute_tags
 from .text import norm, stem
 
 MENU_COLUMNS = ["id", "restaurant", "category", "name", "price_kzt", "old_price_kzt", "portion", "weight_g",
@@ -136,7 +136,7 @@ def import_menu(session: Session, path: str, force: bool = False) -> ImportRepor
     return report
 
 
-LIMITS = ("dairy", "nuts", "egg", "gluten", "pork", "fish", "seafood", "chicken", "beef", "lamb", "horse")
+LIMITS = ("dairy", "nuts", "egg", "gluten", "pork", "fish", "seafood", "chicken", "beef", "lamb", "horse", *MORE_LIMITS)
 
 
 def tags_from_parts(menu: list[dict], all_tags: dict[str, dict[str, str]]) -> None:

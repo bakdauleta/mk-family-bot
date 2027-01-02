@@ -3,12 +3,13 @@ from __future__ import annotations
 
 import math
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from itertools import combinations
 
 from .menu import Catalog, Item
 from .schedule import Schedule
+from .tagging import mentions, related
 from .text import norm, stem
 
 MEAL_ROLES = ("main", "soup")
@@ -38,6 +39,8 @@ class Prefs:
     exclude: set[str] = field(default_factory=set)
     avoid: list[str] = field(default_factory=list)
     want: set[str] = field(default_factory=set)
+    part_n: int = 0  # «трое не едят мясо»: для стольких гостей подбираем отдельно
+    part_exclude: set[str] = field(default_factory=set)
 
 
 @dataclass
@@ -57,7 +60,11 @@ class Proposal:
 def allowed(item: Item, exclude: set[str]) -> bool:
     """Осторожный фильтр: убираем и явное, и вероятное. Неизвестное остаётся, о нём бот предупреждает."""
     for ex in exclude:
-        if ex == "meat":
+        if ex.startswith("="):
+            whole = (item.name, item.composition, item.description, item.inside)
+            if mentions(ex, *whole) or related(ex, *whole):
+                return False
+        elif ex == "meat":
             if item.role in ("main", "soup", "combo", "snack", "breakfast", "salad", "pastry", "kids") and not item.has("veg"):
                 return False
             if item.has("maybe_meat", *PROTEINS):
@@ -175,6 +182,8 @@ class Recommender:
         return mains
 
     def build_sets(self, restaurant: str, prefs: Prefs) -> list[Proposal]:
+        if prefs.part_n:
+            return self._split_sets(restaurant, prefs)
         people = max(1, prefs.people or 1)
         budget = prefs.budget
         pool = self._pool(restaurant, prefs)
@@ -196,6 +205,24 @@ class Recommender:
                         if lines:
                             keep(self._add_extras(lines, pool, people, budget, prefs), False)
         return sorted(out.values(), key=lambda p: -p.score)
+
+    def _split_sets(self, restaurant: str, prefs: Prefs) -> list[Proposal]:
+        """«Нас 8, трое не едят мясо»: пятерым обычный набор, троим без мяса, всё из одного ресторана и в общем бюджете."""
+        people, n = prefs.people or 1, prefs.part_n
+
+        def share(guests: int, **kw) -> list[Proposal]:
+            return self.build_sets(restaurant, replace(prefs, people=guests, budget=prefs.budget * guests // people if prefs.budget else None,
+                                                       part_n=0, part_exclude=set(), **kw))
+
+        out: list[Proposal] = []
+        for a in share(people - n)[:8]:
+            for b in share(n, exclude=prefs.exclude | prefs.part_exclude, cuisines=[], want=prefs.want - prefs.part_exclude)[:3]:
+                lines = dict(a.lines)
+                for item_id, q in b.lines:
+                    lines[item_id] = lines.get(item_id, 0) + q
+                out.append(Proposal(restaurant, sorted(lines.items(), key=lambda p: self._order(p[0])), a.total + b.total, people,
+                                    (a.score * (people - n) + b.score * n) / people, a.combo))
+        return sorted(out, key=lambda p: -p.score)
 
     def _combo_plans(self, pool: list[Item], prefs: Prefs, people: int, budget: int | None) -> list[dict[str, int]]:
         """Готовые наборы, которые закрывают всех гостей: один вид или пара видов."""
@@ -358,7 +385,8 @@ class Recommender:
             sizes = [share] + [q for q in (share // 2, 1) if 0 < q < share]
             add_first([(i, q) for q in dict.fromkeys(sizes) for i in mid])
             if people >= 3 and not has_combo:
-                breads_ok = [i for i in breads if i.price <= 800]
+                soup = any(self.catalog.get(i).role == "soup" for i in lines)
+                breads_ok = [i for i in breads if i.price <= 800 and (soup or not i.norm_name.endswith("к супу"))]
                 add_first([(i, math.ceil(people / 4)) for i in breads_ok])
             if people >= 6:
                 add_first([(i, share) for i in mid if i.id not in lines])

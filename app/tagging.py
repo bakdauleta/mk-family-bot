@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import re
 
-from .text import norm, replace_number_words
+from .text import norm, replace_number_words, stem
 
 PROTEIN = {
     "chicken": r"\bкур(?!дюк|аг|кум|орт)|чикен|цыпл|товук|тавук|наггетс",
@@ -72,6 +72,18 @@ BREAD_NAME = r"^(узбекская )?лепешка|^нан дастархан|
 SIDE_NAME = r"^рис$|^рис паровой|^рис с овощами|^картофель фри|^картофельн|^булгур|^овощи"
 
 
+# Чего ещё избегают гости: (прямо названо в меню, обычно есть по рецепту)
+MORE_LIMITS = {
+    "mushroom": (r"гриб|шампин|вешен", r"том ям|фрикасе|жульен"),
+    "honey": (r"\bмед(?!ал|н|л)", r"пахлав|гранол|чак чак|\bжент"),
+    "sesame": (r"кунжут|тахин", r"симит|хумус|бургер|халв|унаги|\bролл\b|воккер|\bwok\b|поке|том ям"),
+    "soy": (r"\bсоев|\bсо[яию]\b|тофу", r"терияки|удон|рамен|воккер|\bwok\b|унаги|поке|токпокки|том ям|лагман|жаренн?ый рис|фунчоз"),
+    "sugar": (r"сахар|сироп|\bмед(?!ал|н|л)|карамел|шоколад|сгущ|варень",
+              r"кола|фанта|спрайт|фьюз|айс ти|лимонад|компот|морс|\bсок|милкшейк|смузи|мохито|коктейл|\bкрим\b|круассан|вафл|панкейк|блин|"
+              r"сырник|каша|терияки|унаги|свит чили|барбекю|торт|десерт|морож|\bпай\b|пико|пепси|\bраф\b"),
+}
+
+
 # Слова, по которым видно, что продукт прямо назван в меню. По ним бот отвечает на «там есть орехи?» и показывает само слово.
 NAMED = {
     **PROTEIN, "dairy": DAIRY_NAME, "nuts": NUTS_NAME,
@@ -79,7 +91,15 @@ NAMED = {
     "gluten": r"глютен|пшени|\bмук[аеиоу]|лапш|хлеб|лепеш|лаваш|булоч|булк|\bтест[оаеу]|сухар|гренк|панировк|\bпаст[аыуе]\b|багет|круассан|тортиль|бисквит",
     "pork": r"свинин|свиной|бекон",
     "meat": "|".join(PROTEIN[p] for p in ("chicken", "beef", "lamb", "horse")) + r"|(?<!к )мясн|\bмяс[оа]|фарш|колбас|суджук|пеп+ерон",
+    **{key: named for key, (named, _) in MORE_LIMITS.items()},
 }
+# Продукты не из списка выше («аллергия на киви») ищем в меню по самому слову. Ключ такого ограничения: "=киви".
+SAME_FOOD = {"помидоры": r"помидор|томат|\bчерри", "картофель": r"картоф|картош|\bфри\b", "цитрусовые": r"цитрус|лимон|лайм|апельсин|мандарин|грейпфрут",
+             "перец": r"\bпер(ец|ц)", "огурцы": r"огур", "зелень": r"зелень|зелени|зеленью|кинз|укроп|петруш", "шоколад": r"шокол|какао|брауни",
+             "алкоголь": r"алкогол|\bвин(о|а|ом)\b|коньяк|\bром\b"}
+
+# Слова, за которыми продукт может скрываться: в «ягодном» десерте бывает клубника
+RELATED = {"клубника": r"\bягод", "лимон": r"цитрус", "кинза": r"зелень|зелени|зеленью", "укроп": r"зелень|зелени|зеленью", "петрушка": r"зелень|зелени|зеленью"}
 
 
 def own_words(text: str) -> str:
@@ -88,11 +108,20 @@ def own_words(text: str) -> str:
     return re.sub(rf"(?i)\bк\s+{food}(?:(?:,|\s+и|\s+или)\s*{food})*", " ", text)
 
 
+def _named(key: str, word: str) -> bool:
+    if not key.startswith("="):
+        return _has(NAMED[key], word)
+    if pattern := SAME_FOOD.get(key[1:]):
+        return _has(pattern, word)
+    root = stem(norm(key[1:]))
+    return stem(word) == root or len(root) >= 4 and word.startswith(root)
+
+
 def mentions(key: str, *texts: str | None) -> list[str]:
     """Слова из названия, состава или описания, в которых прямо назван продукт: ["фисташковой", "грецкий орех"]."""
     found: dict[str, None] = {}
     for word in re.findall(r"[^\W\d_]+(?:-[^\W\d_]+)*", own_words(" ".join(t for t in texts if t))):
-        if _has(NAMED[key], norm(word)):
+        if _named(key, norm(word)):
             found.setdefault(word.lower())
     return list(found)[:4]
 
@@ -149,6 +178,11 @@ def serves_of(role: str, name: str, composition: str | None, weight: float | Non
     return 1, "category"
 
 
+def related(key: str, *texts: str | None) -> bool:
+    """Продукт прямо не назван, но вполне может быть внутри."""
+    return key in {f"={k}" for k in RELATED} and _has(RELATED[key[1:]], norm(" ".join(t for t in texts if t)))
+
+
 def compute_tags(*, restaurant: str, category: str, name: str, composition: str | None, spicy: str | None,
                  protein: str | None, weight: float | None, spiciness: str | None = None,
                  spiciness_note: str | None = None, description: str | None = None, foreign: bool = False) -> dict[str, str]:
@@ -200,7 +234,8 @@ def compute_tags(*, restaurant: str, category: str, name: str, composition: str 
     if "seafood" in tags and "fish" not in tags and _has(r"краб", f"{full} | {desc}"):
         add("maybe_fish", "recipe")  # краб-крем и снежный краб обычно делают из рыбного сурими
 
-    for tag, named, recipe in (("dairy", DAIRY_NAME, DAIRY_RECIPE), ("nuts", NUTS_NAME, NUTS_RECIPE)):
+    for tag, named, recipe in (("dairy", DAIRY_NAME, DAIRY_RECIPE), ("nuts", NUTS_NAME, NUTS_RECIPE),
+                               *((k, named, recipe) for k, (named, recipe) in MORE_LIMITS.items())):
         if _has(named, n):
             add(tag, "name")
         elif comp and _has(named, comp):
@@ -209,6 +244,12 @@ def compute_tags(*, restaurant: str, category: str, name: str, composition: str 
             add(tag, "description")
         elif _has(recipe, full if role == "drink" else f"{full} | {desc}"):
             add(f"maybe_{tag}", "recipe")
+    if role == "dessert" and "sugar" not in tags:
+        add("maybe_sugar", "recipe")
+    if _has(r"том ям", n):  # в пасту том ям обычно кладут креветки и рыбный соус
+        for tag in ("fish", "seafood"):
+            if tag not in tags:
+                add(f"maybe_{tag}", "recipe")
     # Описания напитков полны чужих блюд («айран — лучший спутник плова»), поэтому там верим только названию.
     wide = full if role == "drink" else f"{full} | {desc}"
     if _has(EGG_RECIPE, wide):

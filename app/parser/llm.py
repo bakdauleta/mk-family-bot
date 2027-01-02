@@ -215,6 +215,10 @@ def merge(smart: Parsed, ruled: Parsed, ctx: Context) -> Parsed:
     if ruled.topic in ("booking", "calories"):  # модель принимает «столик на шестерых» за подбор еды
         smart.topic, smart.topic_dish = ruled.topic, smart.topic_dish or ruled.topic_dish
         smart.intents = [i for i in smart.intents if i != "recommend"]
+    if ruled.topic == "several":  # «можно заказать из двух ресторанов?»: модель ищет блюдо «сразу»
+        smart.topic, smart.topic_dish, smart.fulfilment = "several", "", ruled.fulfilment
+        smart.dishes = smart.dishes if ruled.dishes else []
+        smart.intents = ["question"] + [i for i in smart.intents if ruled.dishes and i == "order_dish"]
     if ruled.topic in ("rating", "no_data"):  # отзывы, звёзды, парковка: этого в базе нет, список ресторанов не ответ
         smart.topic = ruled.topic
     if smart.topic in ("rating", "no_data") and not (smart.people or smart.budget or smart.cuisines or smart.want):
@@ -278,9 +282,24 @@ def merge(smart: Parsed, ruled: Parsed, ctx: Context) -> Parsed:
         smart.options = []
     smart.ask = smart.ask or ruled.ask
     smart.allergy = smart.allergy or ruled.allergy
+    if ruled.ask and not (ruled.topic_dish or ruled.dishes) and ctx.known_dishes:  # «а в этом точно нет говядины?»: речь о том, что уже предложили
+        smart.topic_dish, smart.dishes = "", []
     if smart.ask and not smart.topic_dish and not smart.dishes:
         smart.topic_dish = ruled.topic_dish
+    if "sugar" in smart.exclude and "sugar" not in ruled.exclude:
+        smart.exclude.remove("sugar")  # «капучино без сахара»: это просьба к бариста, а не диета
     smart.exclude = list(dict.fromkeys(smart.exclude + ruled.exclude))
+    if ruled.part_n:  # «нас 8, трое не едят мясо»: модель относит ограничение ко всем
+        smart.part_n, smart.part_exclude = ruled.part_n, ruled.part_exclude
+        smart.exclude = [e for e in smart.exclude if e not in ruled.part_exclude or e in ruled.exclude]
+        smart.want = [w for w in smart.want if w != "veg"]
+        if smart.people == ruled.part_n:
+            smart.people = ruled.people
+    if ruled.allergy and ruled.exclude and "аллерг" in fold(smart.comment):
+        smart.comment = ""  # ограничение уже записано, второй раз в комментарий не пишем
+    if ruled.has("show_cart") and ctx.has_cart and not (ruled.dishes or ruled.topic_dish):  # «сколько всего выходит?»: это корзина, а не цена блюда
+        smart.topic = smart.topic_dish = ""
+        smart.dishes, smart.intents = [], ["show_cart"]
     if smart.topic in ASK_TOPICS and not ruled.dishes:
         smart.dishes = []  # «сколько стоит плов?»: вопрос о блюде сам по себе не заказ
     if smart.topic and "question" not in smart.intents:

@@ -106,6 +106,7 @@ class Item:
     name_tokens: tuple[str, ...] = ()
     cat_tokens: tuple[str, ...] = ()
     norm_name: str = ""
+    inside: str = ""  # описания блюд, из которых собрано комбо: у самих комбо описаний нет
     name_key: tuple[str, ...] = ()
 
     @property
@@ -204,6 +205,12 @@ class Catalog:
             for t in set(it.name_tokens):
                 self.vocab[t] = self.vocab.get(t, 0) + 1
         self._cat_vocab = {t for it in items for t in it.cat_tokens}
+        for it in items:
+            for part in (it.composition or "").split(","):
+                have = {stem(t) for t in norm(part.split("×")[0]).split() if len(t) > 2 and not t.isdigit()}
+                same = [i for i in items if have and not i.composition and i.restaurant == it.restaurant and have <= {stem(t) for t in i.name_tokens}]
+                if same:
+                    it.inside += " " + (min(same, key=lambda i: len(i.name_tokens)).description or "")
         self._cache: dict[str, dict[str, float]] = {}
 
     # ---------- загрузка ----------

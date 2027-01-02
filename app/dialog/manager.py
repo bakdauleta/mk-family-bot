@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import math
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 
 from ..delivery import Delivery
@@ -82,6 +82,7 @@ class _Turn:
         self.needs_operator = False
         self.cart_changed = False
         self._to_list = False  # на вопрос о блюде нашли только похожие: их ещё нужно показать
+        self._cut: list[str] = []  # из-за каких ограничений убрали варианты из списка
         self._listed = False  # список с номерами уже показан в ответе на вопрос
         self._time_answered = False  # названное время в этом ходе уже проверено
         self.sections_before = [x.model_copy(deep=True) for x in st.sections]
@@ -126,7 +127,8 @@ class _Turn:
         if st.cap:
             budget = min(budget, st.cap) if budget else st.cap
         return Prefs(people=st.people or None, budget=budget, cuisines=list(st.cuisines), restaurants=rests,
-                     exclude=set(st.exclude), avoid=list(st.avoid), want={w for w in st.want if w not in ("no_preference", "not_spicy_ok")})
+                     exclude=set(st.exclude), avoid=list(st.avoid), want={w for w in st.want if w not in ("no_preference", "not_spicy_ok")},
+                     part_n=st.part_n if st.people > st.part_n else 0, part_exclude=set(st.part_exclude))
 
     # ---------- ход ----------
     def run(self) -> TurnResult:
@@ -230,7 +232,8 @@ class _Turn:
                 return self.resume()
             if st.props:
                 return self._show_proposal()
-            return self.say("cart_empty") or self.say("ask_what")
+            self.say("cart_empty")
+            return self._ask_choice() if st.sections else self.say("ask_what")
 
         # выбор ресторана Afsona
         if st.pending == "afsona" and self._pick_afsona():
@@ -344,6 +347,14 @@ class _Turn:
         """Запоминает пожелания. True, если изменилось то, что влияет на подбор."""
         st, p = self.st, self.p
         changed = False
+        if p.part_n:
+            total = p.people or st.people
+            if total > p.part_n:
+                changed = (st.part_n, st.part_exclude) != (p.part_n, p.part_exclude)
+                st.part_n, st.part_exclude = p.part_n, list(p.part_exclude)
+            else:  # «нас двое, вегетарианцы»: ограничение у всех
+                p.exclude, p.people = [*p.exclude, *p.part_exclude], total or p.part_n
+            p.part_n = 0
         if p.people and p.people != st.people:
             st.people, changed = p.people, True
             st.cap = 0
@@ -384,7 +395,7 @@ class _Turn:
         if p.allergy:
             st.allergy = True
             note = {"ru": "аллергия", "kk": "аллергия"}[self.lang]
-            what = ", ".join(texts.EXCLUDE_NAMES[self.lang].get(e, e) for e in p.exclude)
+            what = ", ".join(texts.EXCLUDE_NAMES[self.lang][e] for e in p.exclude)
             entry = f"{note}: {what}" if what else note
             if entry not in st.comments:
                 st.comments.append(entry)
@@ -504,6 +515,8 @@ class _Turn:
             if st.allergy and st.exclude and not st.allergy_noted:  # сначала про безопасность, потом вопрос
                 st.allergy_noted = True
                 self.say("allergy_first", ex=", ".join(texts.EXCLUDE_NAMES[self.lang][e] for e in st.exclude))
+            elif "sugar" in st.exclude:
+                self.say("note_sugar")
             st.pending = "people"
             if st.budget and not st.budget_per_person:
                 return self.say("ask_people_budget", budget=money(st.budget))
@@ -520,6 +533,14 @@ class _Turn:
         found = self.d.rec.propose(self.prefs(), at, avoid=set(st.seen))
         if not found and not st.seen and "kids" in st.want:  # детского меню под эти условия нет: подбираем из обычного
             st.want.remove("kids")
+            found = self.d.rec.propose(self.prefs(), at)
+        if not found and st.part_n and st.cuisines and not st.seen:  # казахской кухни для вегана нет: меняем кухню, но не отнимаем мясо у остальных
+            if found := self.d.rec.propose(replace(self.prefs(), cuisines=[]), at):
+                st.cuisines = []
+                self.say("relaxed")
+        if not found and st.part_n and not st.seen:  # разделить не вышло: подбираем всем то, что подойдёт и этим гостям
+            st.exclude += [e for e in st.part_exclude if e not in st.exclude]
+            st.part_n, st.part_exclude = 0, []
             found = self.d.rec.propose(self.prefs(), at)
         if not found and st.seen:
             return self._no_more()
@@ -644,9 +665,15 @@ class _Turn:
     def _notes(self, pr: ProposalState) -> None:
         ex = set(self.st.exclude)
         side = [x for x in pr.lines if "spicy" in ex and self.item(x.item_id).has("pepper_side")]
+        if self.st.part_n and pr.people > self.st.part_n:
+            part = set(self.st.part_exclude) | ex
+            fit = [x for x in pr.lines if self.item(x.item_id).role in ("main", "combo", "soup", "breakfast") and allowed(self.item(x.item_id), part)]
+            self.say("note_part", ex=texts.part_names(self.lang, self.st.part_exclude).capitalize(), n=self.st.part_n, items=self.names(fit))
         if self.st.allergy:
             self._note_allergy()
-        elif "meat" in ex:
+        elif "sugar" in ex:
+            self.say("note_sugar")
+        elif "meat" in ex and "dairy" not in ex:
             self.say("note_veg")
         elif "spicy" in ex and not ex - {"spicy"}:
             if not all(self.item(x.item_id).has("mild") for x in pr.lines):
@@ -820,7 +847,7 @@ class _Turn:
         st.sections = [] if p.dishes else st.sections
         # несколько блюд без ресторана: сначала ищем там, где есть всё сразу
         self._together: list[str] = []
-        self._no_match, self._instead = False, set()
+        self._no_match, self._instead, self._cut = False, set(), []
         free = [d for d in p.dishes if not d.restaurant]
         if len(free) > 1 and len(p.restaurants) != 1:
             places = [{i.restaurant for i, _ in self.catalog.search(d.query)} for d in free]
@@ -852,6 +879,10 @@ class _Turn:
             self.say("excl_all", what=", ".join(names[e] for e in st.exclude))
             if st.allergy:
                 self._note_allergy()
+        elif p.dishes and shown and self._cut:
+            self.say("hid_excluded", what=", ".join(texts.FOOD_NAMES[self.lang][e] for e in dict.fromkeys(self._cut)))
+            if st.allergy and not st.allergy_noted:
+                self._note_allergy()
         elif p.dishes and shown and st.allergy and not st.allergy_noted:  # десерты показали, но безопасность не обещаем
             self._note_allergy()
         if self._snapshot() != before:
@@ -875,7 +906,7 @@ class _Turn:
                         self.say("excl_spicy", item=it.title)
                 elif words := mentions(e, it.name, it.composition, it.description):
                     self.say("excl_yes", item=it.title, what=names[e], words=quoted(words))
-                elif it.has(e, f"maybe_{e}"):
+                elif it.has(e, f"maybe_{e}") or e.startswith("=") and not allowed(it, {e}):
                     self.say("excl_maybe", item=it.title, what=names[e])
         if st.allergy and not st.allergy_noted:
             self._note_allergy()
@@ -1051,6 +1082,8 @@ class _Turn:
         """До шести вариантов: подходящие под ограничения, из открытых ресторанов, без перекоса в один ресторан."""
         ex = set(self.st.exclude)
         ok = [i for i in items if allowed(i, ex)] or items
+        if len(ok) < len(items):
+            self._cut += [e for e in self.st.exclude if any(not allowed(i, {e}) for i in items)]
         if self.p.budget and len(self.p.dishes) == 1:  # «бургер до 2500»: сначала то, что по карману
             ok = [i for i in ok if i.price <= self.p.budget] or ok
         adult = [i for i in ok if i.role != "kids"]
@@ -1555,7 +1588,7 @@ class _Turn:
             info.append(tr(self.lang, "sum_delivery", zone=texts.ZONE[self.lang][st.zone], address=st.address))
         info.append(tr(self.lang, "sum_time", when=when(self.lang, datetime.fromisoformat(st.time_iso), self.now)))
         info.append(tr(self.lang, "sum_payment", payment=texts.PAYMENT[self.lang][st.payment]))
-        if comment := texts.order_comment(self.lang, st.comments, st.exclude):
+        if comment := texts.comment_of(self.lang, st):
             info.append(tr(self.lang, "sum_comment", comment=comment))
         info += [tr(self.lang, "unclear", item=i.title) for d in drafts for i, _ in d.lines if i.has("unclear")]
         blocks.append("\n".join(info))
@@ -1629,6 +1662,8 @@ class _Turn:
         elif topic == "min_time":
             soon = min(sch.earliest(r, "delivery", self.now)[0] for r in (rests or list(st.carts) or list(cat.restaurants)))
             self.say("min_time", mins=sch.min_minutes, when=when(self.lang, round_up(soon), self.now))
+        elif topic == "several":
+            self.say("several_yes")
         elif topic == "payment":
             self.say("payment_info")
         elif topic in ("halal", "booking", "rating", "no_data"):
@@ -1707,7 +1742,7 @@ class _Turn:
                 if words := mentions(key, it.name, it.composition, it.description):
                     rows.append(tr(self.lang, "ask_yes", item=label, what=names[key], words=quoted(words)))
                     continue
-                often = it.has(key, f"maybe_{key}")
+                often = it.has(key, f"maybe_{key}") or key.startswith("=") and not allowed(it, {key})
                 unsure, silent = True, silent or not often
                 rows.append(tr(self.lang, "ask_often" if often else "ask_no", item=label, what=names[key], about=about[key]))
             if not (it.composition or it.description):

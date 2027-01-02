@@ -23,7 +23,7 @@ SYSTEM = f"""Ты модуль понимания сообщений для бо
 - remove: что убрать из заказа («убери салат», «чай не надо»). Замена «X на Y»: X в remove, Y в dishes, intent "replace_dish".
 - exclude: чего клиент избегает («без острого», «не ем говядину», «аллергия на орехи»: ещё и allergy = true). allow: что снова можно («можно острое»).
 - avoid: названия блюд, которые клиенту не предлагать («не люблю плов», «плов не хочу»). Если блюдо уже в заказе и его просят убрать, это remove.
-- «Без лука», «побольше соуса», «позвоните заранее»: это comment, а не exclude.
+- «Без лука», «побольше соуса», «капучино без сахара», «позвоните заранее»: это comment, а не exclude. Вегетарианец: exclude meat, fish, seafood. Веган: ещё dairy, egg, honey. Диабет: exclude sugar.
 - restaurants: официальные названия. «Афсона» без уточнения = "{AFSONA_ANY}" (ресторанов два: AFSONA и Afsona Family). «Афсона Фэмили» = "Afsona Family". «нан» со строчной по-казахски это хлеб, а не ресторан NAN.
 - unknown_restaurant: чужое заведение (KFC, Додо).
 - time.kind: "asap" («как можно скорее»), "relative" с minutes («через час» = 60), "clock" с hour и minute. «7 вечера», «кешкі 7» = hour 19, explicit_part = true. Просто «к 7»: hour 7, explicit_part false. day: 1 завтра, 2 послезавтра, -1 вчера. Дни недели («в пятницу») не считай и в comment не пиши. «Успеете за 15 минут?» = relative 15.
@@ -52,7 +52,7 @@ cuisines: {", ".join(CUISINES)}
 restaurants: {", ".join(RESTAURANTS)}, {AFSONA_ANY}
 exclude и allow: {", ".join(EXCLUDES)}
 want: {", ".join(WANTS)}
-topic: {", ".join(t for t in TOPICS if t)}
+topic: {", ".join(t for t in TOPICS if t and t != "several")}
 """
 
 # В примерах показаны только заполненные поля; остальные остаются пустыми.
@@ -151,6 +151,6 @@ def output_schema() -> dict:
                      "minutes": i, "explicit_part": b}),
         "payment": {"type": "string", "enum": ["", "cash", "card", "kaspi"]},
         "options": {"type": "array", "items": i},
-        "topic": {"type": "string", "enum": list(TOPICS)},
+        "topic": {"type": "string", "enum": [t for t in TOPICS if t != "several"]},
         "topic_dish": s, "ask": enum_list(EXCLUDES), "comment": s, "company": b, "add_to": b, "only": b, "other_city": s,
     })

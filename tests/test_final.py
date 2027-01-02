@@ -7,6 +7,7 @@ from datetime import datetime
 
 import pytest
 
+from app.dialog.texts import comment_of
 from app.parser.llm import merge
 from app.parser.schema import Context, Dish, Parsed
 from tests.test_scenarios import orders
@@ -482,7 +483,8 @@ def test_dessert_with_allergy(chat, ai, with_ai):
     if with_ai:
         ai({say: {"intents": ["recommend"], "exclude": ["nuts"], "want": ["dessert"], "allergy": True}})
     text = chat(say)
-    assert "гарантировать" in text and "не могу" in text and "Чизкейк" in text and "орех" not in text and chat.pending == "choice"
+    assert "гарантировать" in text and "не могу" in text and "Чизкейк" in text and chat.pending == "choice"
+    assert not [x for x in text.split("\n") if re.match(r"\d+\)", x) and re.search("орех|фисташ|пахлав", x.lower())], text
 
 
 @pytest.mark.parametrize("phrase,answer", [
@@ -941,3 +943,166 @@ def test_closed_is_never_first_while_open_fits(service, hour):
         got = service.recommender.propose(Prefs(people=3, budget=15000, cuisines=cuisines), at, limit=8)
         opened = [service.schedule.is_open(p.restaurant, at) for p in got]
         assert opened == sorted(opened, reverse=True), (hour, cuisines, [p.restaurant for p in got])
+
+
+# ---------- бонусы уровня 2 ----------
+def proposed(chat):
+    return [chat.svc.catalog.get(i) for i in chat.state.last_items]
+
+
+@pytest.mark.parametrize("phrase,key,word", [
+    ("аллергия на кунжут, что можно на двоих до 9000?", "sesame", "кунжут"), ("у ребёнка аллергия на мёд, нас трое, до 15000", "honey", "мёд"),
+    ("Терпеть не могу грибы, на двоих до 10000", "mushroom", "гриб"), ("аллергия на сою, нас двое, до 9000", "soy", "со"),
+    ("аллергия на помидоры, на двоих до 9000", "=помидоры", "помидоры"), ("Аллергия на киви и персики, на двоих до 9000", "=киви", "киви"),
+    ("кивиге аллергиям бар, екеумізге 9000", "=киви", "киви"), ("балға аллергиям бар, екеумізге 9000", "honey", "бал"),
+])
+def test_any_allergen_is_taken_into_account(chat, phrase, key, word):
+    from app.recommend import allowed
+
+    chat(phrase)
+    assert key in chat.state.exclude and chat.pending == "proposal", (chat.state.exclude, chat.last.text)
+    assert all(allowed(i, {key}) for i in proposed(chat))
+    chat("беру"), chat("самовывоз")
+    assert word in comment_of("kk" if word == "бал" else "ru", chat.state)  # оператор увидит ограничение
+
+
+def test_honey_cake_with_honey_allergy(chat):
+    chat("у ребёнка аллергия на мёд")
+    text = chat("медовик можно?")
+    assert "мёд" in text and ("есть или обычно бывает" in text or "да, мёд есть" in text), text
+
+
+def test_list_says_that_unsuitable_dishes_are_hidden(chat):
+    text = chat("У меня аллергия на орехи, хочу десерт")
+    assert "не показываю варианты" in text and "гарантировать" in text and "ахлава" not in text, text
+
+
+def test_tom_yam_with_seafood_allergy(chat):
+    chat("У меня аллергия на морепродукты")
+    assert "морепродукты" in chat("том ям с креветками") and chat.pending == "choice", chat.last.text
+
+
+def test_diabetes_is_answered_honestly(chat):
+    assert "Содержание сахара в меню не указано" in chat("У меня диабет, что без сахара есть?")
+    chat("нас двое, до 8000")
+    assert all(not i.has("sugar", "maybe_sugar") for i in proposed(chat)), chat.last.text
+
+
+def test_coffee_without_sugar_is_not_a_diet(chat):
+    chat("капучино без сахара")
+    assert "sugar" not in chat.state.exclude
+
+
+def test_vegan_gets_no_milk_and_eggs(chat):
+    chat("Я веган, на одного до 5000")
+    assert all(not i.has("dairy", "maybe_dairy", "egg", "maybe_egg", "chicken", "beef", "fish", "honey") for i in proposed(chat)), chat.last.text
+
+
+@pytest.mark.parametrize("question", ["а в этом точно нет говядины?", "а говядина там есть?", "это с говядиной?"])
+def test_question_about_the_offered_set(chat, question):
+    chat("Не ем баранину, что посоветуете на двоих до 10000")
+    text = chat(question)
+    assert "говядин" in text and "в меню наших ресторанов нет" not in text and chat.pending == "proposal", text
+
+
+def test_question_about_any_product(chat):
+    chat("из чего лагман по-узбекски?")
+    assert "про «кинза» в описании ничего не сказано" in chat("а кинза там есть?") and "не значит" in chat.last.text, chat.last.text
+    assert "картофель" in chat("есть ли в плове картошка?"), chat.last.text
+
+
+@pytest.mark.parametrize("phrase,people,n", [
+    ("Накройте стол на 8 человек, трое не едят мясо, до 50000", 8, 3), ("нас 18, хотим азиатское, 100000, двое вегетарианцы", 18, 2),
+    ("офисный обед на 12 человек, до 60000, из них 4 не едят мясо", 12, 4),
+])
+def test_diet_of_some_guests(chat, phrase, people, n):
+    """Мясо остаётся остальным, а для этих гостей хватает порций без мяса, и всё в бюджете."""
+    from app.recommend import allowed
+
+    text = chat(phrase)
+    pr = chat.state.props[0]
+    full = [(chat.svc.catalog.get(x.item_id), x.qty) for x in pr.lines]
+    meals = [(i, q) for i, q in full if i.role in ("main", "combo", "soup", "breakfast")]
+    veg = sum(i.serves * q for i, q in meals if allowed(i, {"meat", "fish", "seafood"}))
+    assert pr.people == people and n <= veg < people and sum(i.serves * q for i, q in meals) >= people, text
+    assert f"Без мяса ({n} чел.)" in text and pr.total <= chat.state.budget_total, text
+    assert f"{n} чел. без мяса" in comment_of("ru", chat.state)
+
+
+def test_diet_of_some_guests_named_later(chat):
+    chat("нас 10, бюджет 45000")
+    assert "Без мяса (2 чел.)" in chat("двое из нас не едят мясо") and chat.state.people == 10
+
+
+def test_everyone_is_vegetarian(chat):
+    chat("нас двое вегетарианцев, до 9000")
+    assert chat.state.people == 2 and "meat" in chat.state.exclude and not chat.state.part_n
+
+
+@pytest.mark.parametrize("phrase,people", [("Компания 50 человек, бюджет 60000", 50), ("Большой компанией 9 человек до 30000", 9)])
+def test_company_is_not_a_dish(chat, phrase, people):
+    assert f"Собрал на {people} человек" in chat(phrase), chat.last.text
+
+
+def test_combo_for_a_company_is_a_dish(chat):
+    assert "Комбо на компанию" in chat("хочу комбо на компанию"), chat.last.text
+
+
+def test_total_of_the_cart_while_choosing(chat):
+    chat("плов чайханский из AFSONA и донер из Taksim")
+    assert "3 390 ₸" in chat("сколько всего выходит?").replace("\u00a0", " ") and chat.pending == "choice", chat.last.text
+
+
+def test_model_diet_of_some_guests_is_corrected():
+    smart = Parsed(intents=["recommend"], people=8, budget=50000, exclude=["meat"], want=["veg"], source="gemini")
+    got = merge(smart, Parsed(people=8, budget=50000, part_n=3, part_exclude=["meat"]), Context())
+    assert got.part_n == 3 and not got.exclude and not got.want and got.people == 8
+
+
+def test_dish_invented_by_the_model_in_a_question():
+    smart = Parsed(intents=["question"], topic="composition", ask=["beef"], topic_dish="второй", source="gemini")
+    got = merge(smart, Parsed(intents=["question"], topic="composition", ask=["beef"]), Context(pending="proposal", known_dishes=["Обед с дурумом"]))
+    assert got.topic_dish == "" and got.ask == ["beef"]
+
+
+def test_vegan_among_guests_who_want_kazakh_food(chat):
+    """Казахской еды для вегана в меню нет: меняем кухню, но остальных 15 гостей на суп без мяса не сажаем."""
+    text = chat("у нас банкет, 16 гостей, казахская кухня, до 90000, один веган")
+    from app.recommend import allowed
+    meals = [(chat.svc.catalog.get(x.item_id), x.qty) for x in chat.state.props[0].lines]
+    assert "(1 чел.)" in text and not chat.state.exclude and any(not allowed(i, {"meat"}) for i, _ in meals), text
+    assert any(allowed(i, set(chat.state.part_exclude)) for i, _ in meals if i.role in ("main", "combo", "soup", "breakfast")), text
+
+
+@pytest.mark.parametrize("phrase,people,n", [("Туған күн, 9 адам, 45000, екеуі ет жемейді", 9, 2), ("9 адамбыз, үшеуі вегетариан, 45000", 9, 3)])
+def test_diet_of_some_guests_kazakh(chat, phrase, people, n):
+    assert f"({n} адам)" in chat(phrase), chat.last.text
+    assert chat.state.people == people and chat.state.part_n == n and "meat" not in chat.state.exclude
+
+
+def test_without_several_products(chat):
+    from app.recommend import allowed
+    chat("жена кормит грудью, без цитрусовых и шоколада, нас двое, 12000")
+    assert {"=цитрусовые", "=шоколад"} <= set(chat.state.exclude) and chat.pending == "proposal", chat.last.text
+    assert all(allowed(i, {"=цитрусовые", "=шоколад"}) for i in proposed(chat))
+
+
+def test_dish_without_several_products_is_a_wish(chat):
+    chat("плов чайханский из AFSONA без лука и моркови")
+    assert chat.cart == PLOV and not chat.state.exclude and "без лука и моркови" in comment_of("ru", chat.state)
+
+
+@pytest.mark.parametrize("phrase,sign", [("можно заказать сразу из двух ресторанов?", "Да, можно"), ("а доставка будет одна?", "отдельно для каждого"),
+                                         ("екі мейрамханадан бірден тапсырыс беруге бола ма?", "бір нөмірмен")])
+def test_question_about_several_restaurants(chat, phrase, sign):
+    assert sign in chat(phrase) and "нет" not in chat.last.text.split(), chat.last.text
+
+
+def test_strawberry_allergy_hides_berry_desserts(chat):
+    assert "Ягодный" not in chat("аллергия на клубнику, посоветуйте десерт"), chat.last.text
+
+
+def test_model_looks_for_a_dish_in_a_question_about_restaurants():
+    smart = Parsed(intents=["order_dish"], dishes=[{"query": "сразу", "qty": 2}], source="gemini")
+    got = merge(smart, Parsed(intents=["question"], topic="several"), Context())
+    assert got.topic == "several" and not got.dishes and got.intents == ["question"]

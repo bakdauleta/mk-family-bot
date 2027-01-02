@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+import re
 from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator, model_validator
@@ -15,19 +16,25 @@ INTENTS = (
     "choose_option", "offtopic",
 )
 CUISINES = ("asian", "japanese", "kazakh", "uzbek", "turkish", "fastfood", "european", "coffee", "bakery")
-EXCLUDES = ("spicy", "dairy", "nuts", "meat", "chicken", "beef", "lamb", "horse", "fish", "seafood", "pork", "gluten", "egg")
+EXCLUDES = ("spicy", "dairy", "nuts", "meat", "chicken", "beef", "lamb", "horse", "fish", "seafood", "pork", "gluten", "egg",
+            "mushroom", "honey", "sesame", "soy", "sugar")
 WANTS = ("spicy", "not_spicy_ok", "chicken", "beef", "lamb", "horse", "fish", "seafood", "veg", "soup", "breakfast", "dessert",
          "kids", "no_preference")
 TOPICS = ("", "hours", "address", "delivery", "composition", "spicy", "halal", "price", "menu", "payment", "restaurants",
-          "portion", "calories", "order_status", "who_are_you", "min_time", "discounts", "booking", "rating", "no_data")
+          "portion", "calories", "order_status", "who_are_you", "min_time", "discounts", "booking", "rating", "no_data", "several")
 # Вопросы, которые часто задают вместе с заказом: «плов и самсу, а доставка сколько?». Отвечаем и продолжаем заказ.
-SIDE_TOPICS = ("delivery", "min_time", "payment", "hours", "address", "halal", "discounts")
+SIDE_TOPICS = ("delivery", "min_time", "payment", "hours", "address", "halal", "discounts", "several")
 RESTAURANTS = ("Taksim Fast Food", "Wok Point", "Friday", "NAN Cakes&Bakes", "AFSONA", "Afsona Family", "Sarqyt",
                "Traveler's Coffee")
 AFSONA_ANY = "AFSONA_ANY"  # клиент сказал просто «Афсона», а их две
 
 
 MAX_QTY = 1000  # столько порций одного блюда принимаем в заказ
+
+
+def is_limit(key: str) -> bool:
+    """Ограничение из списка или любой другой продукт словом гостя: «аллергия на киви» → "=киви"."""
+    return key in EXCLUDES or bool(re.fullmatch(r"=[а-яё]{3,20}", key))
 
 
 class Dish(BaseModel):
@@ -72,6 +79,8 @@ class Parsed(BaseModel):
     exclude: list[str] = Field(default_factory=list)
     allow: list[str] = Field(default_factory=list)  # «можно острое»: снять ограничение
     want: list[str] = Field(default_factory=list)
+    part_n: int = 0  # «нас 8, трое не едят мясо»: у скольких гостей ограничение
+    part_exclude: list[str] = Field(default_factory=list)
     avoid: list[str] = Field(default_factory=list)  # «не хочу плов»: это блюдо больше не предлагать
     allergy: bool = False
     fulfilment: Literal["", "delivery", "pickup"] = ""
@@ -102,12 +111,14 @@ class Parsed(BaseModel):
         """Выбрасывает всё, что не из разрешённых списков: ответу модели не доверяем."""
         self.intents = [i for i in dict.fromkeys(self.intents) if i in INTENTS]
         self.cuisines = [c for c in dict.fromkeys(self.cuisines) if c in CUISINES]
-        self.exclude = [c for c in dict.fromkeys(self.exclude) if c in EXCLUDES]
+        self.exclude = [c for c in dict.fromkeys(self.exclude) if is_limit(c)]
+        self.part_exclude = [c for c in dict.fromkeys(self.part_exclude) if is_limit(c)]
+        self.part_n = self.part_n if self.part_exclude and 0 < self.part_n <= 1000 else 0
         self.allow = [c for c in dict.fromkeys(self.allow) if c in EXCLUDES]
         self.want = [c for c in dict.fromkeys(self.want) if c in WANTS]
         self.avoid = [a.strip()[:40] for a in dict.fromkeys(self.avoid) if len(a.strip()) > 2][:10]
         self.restaurants = [r for r in dict.fromkeys(self.restaurants) if r in RESTAURANTS or r == AFSONA_ANY]
-        self.ask = [c for c in dict.fromkeys(self.ask) if c in EXCLUDES and c != "spicy"]
+        self.ask = [c for c in dict.fromkeys(self.ask) if is_limit(c) and c != "spicy"]
         if self.ask:  # вопрос о составе не должен попасть в корзину
             self.topic = "composition"
             if self.allergy:  # «с непереносимостью молока подойдёт?»: это ещё и ограничение на весь разговор
