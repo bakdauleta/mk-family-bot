@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 INTENTS = (
     "greeting", "thanks", "bye", "recommend", "order_dish", "remove_dish", "replace_dish", "set_qty", "accept", "reject",
@@ -19,7 +19,7 @@ EXCLUDES = ("spicy", "dairy", "nuts", "meat", "chicken", "beef", "lamb", "horse"
 WANTS = ("spicy", "not_spicy_ok", "chicken", "beef", "lamb", "horse", "fish", "seafood", "veg", "soup", "breakfast", "dessert",
          "kids", "no_preference")
 TOPICS = ("", "hours", "address", "delivery", "composition", "spicy", "halal", "price", "menu", "payment", "restaurants",
-          "portion", "calories", "order_status", "who_are_you", "min_time", "discounts", "booking")
+          "portion", "calories", "order_status", "who_are_you", "min_time", "discounts", "booking", "rating", "no_data")
 # Вопросы, которые часто задают вместе с заказом: «плов и самсу, а доставка сколько?». Отвечаем и продолжаем заказ.
 SIDE_TOPICS = ("delivery", "min_time", "payment", "hours", "address", "halal", "discounts")
 RESTAURANTS = ("Taksim Fast Food", "Wok Point", "Friday", "NAN Cakes&Bakes", "AFSONA", "Afsona Family", "Sarqyt",
@@ -27,15 +27,26 @@ RESTAURANTS = ("Taksim Fast Food", "Wok Point", "Friday", "NAN Cakes&Bakes", "AF
 AFSONA_ANY = "AFSONA_ANY"  # клиент сказал просто «Афсона», а их две
 
 
+MAX_QTY = 1000  # столько порций одного блюда принимаем в заказ
+
+
 class Dish(BaseModel):
     query: str = ""
     qty: int = 0  # 0 = клиент не назвал количество
     restaurant: str = ""
+    cut: bool = False  # просили больше предела: диалог скажет об этом вслух
+
+    @model_validator(mode="before")
+    @classmethod
+    def _too_many(cls, data):
+        if isinstance(data, dict) and isinstance(data.get("qty"), (int, float)) and data["qty"] > MAX_QTY:
+            return {**data, "cut": True}
+        return data
 
     @field_validator("qty")
     @classmethod
     def _qty(cls, v: int) -> int:
-        return max(0, min(int(v), 1000))
+        return max(0, min(int(v), MAX_QTY))
 
 
 class TimeRef(BaseModel):

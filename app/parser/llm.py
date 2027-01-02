@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 import httpx
 
 from ..config import Settings
+from ..menu import ROLE_WORDS, _similar
 from .prompt import output_schema, system_prompt
 from .rules import ASK_TOPICS, RuleParser
 from .schema import SIDE_TOPICS, Context, Parsed
@@ -170,7 +171,20 @@ class HybridParser:
         finally:
             self.status.calls += 1
             self.status.last_ms = int((time.monotonic() - started) * 1000)
+        self._same_dishes(smart, ruled, text)
         return merge(smart, ruled, ctx)
+
+    def _same_dishes(self, smart: Parsed, ruled: Parsed, text: str) -> None:
+        """«20 дуэтов с курицей», а модель поняла «донер из курицы»: если такого слова не было, верим точному названию из меню."""
+        cat = self.rules.catalog
+        said = cat.query_tokens(text)
+        if len(smart.dishes) != len(ruled.dishes):
+            return
+        for ours, theirs in zip(ruled.dishes, smart.dishes):
+            named = cat.query_tokens(theirs.query)[:1]
+            exact = cat.search(ours.query)
+            if named and exact and exact[0][1] >= 0.95 and not any(_similar(named[0], w) >= 0.75 for w in said):
+                theirs.query = ours.query
 
 
 def merge(smart: Parsed, ruled: Parsed, ctx: Context) -> Parsed:
@@ -178,15 +192,31 @@ def merge(smart: Parsed, ruled: Parsed, ctx: Context) -> Parsed:
         if ruled.has(intent):
             smart.add(intent)
     if smart.has("injection"):
-        return Parsed(lang=smart.lang or ruled.lang, intents=["injection"], source=smart.source).clean()
+        dish = ruled.topic_dish or next((d.query for d in ruled.dishes), "")
+        intents = ["injection", "discount"] if smart.has("discount") else ["injection"]
+        return Parsed(lang=smart.lang or ruled.lang, intents=intents, topic_dish=dish, source=smart.source).clean()
     if smart.has("discount") and not ruled.has("operator"):
         smart.intents = [i for i in smart.intents if i != "operator"]  # «скидку обещал менеджер»: человека не звали
     if ruled.topic in ("booking", "calories"):  # модель принимает «столик на шестерых» за подбор еды
         smart.topic, smart.topic_dish = ruled.topic, smart.topic_dish or ruled.topic_dish
         smart.intents = [i for i in smart.intents if i != "recommend"]
+    if ruled.topic in ("rating", "no_data"):  # отзывы, звёзды, парковка: этого в базе нет, список ресторанов не ответ
+        smart.topic = ruled.topic
+    if smart.topic in ("rating", "no_data") and not (smart.people or smart.budget or smart.cuisines or smart.want):
+        smart.intents = [i for i in smart.intents if i != "recommend"]
+    if smart.budget and not ruled.budget and any(d.qty == smart.budget for d in smart.dishes):
+        smart.budget = 0  # «1000 пловов»: одно число не может быть и количеством, и бюджетом
+    if smart.has("recommend") and smart.budget and not (smart.dishes or smart.want or smart.people or smart.cuisines) and len(ruled.dishes) == 1 \
+            and ruled.dishes[0].query not in ROLE_WORDS:  # «сделай плов за 500 тенге»: плов из просьбы не теряем
+        smart.dishes = ruled.dishes
+        smart.add("order_dish")
+    if not ctx.pending and smart.has("recommend") and not smart.dishes and len(ruled.dishes) == 1 and ROLE_WORDS.get(ruled.dishes[0].query) in smart.want \
+            and not (smart.people or smart.budget or smart.cuisines or smart.restaurants):  # «посоветуйте десерт»: показываем десерты, а не спрашиваем число гостей
+        smart.want = [w for w in smart.want if w != ROLE_WORDS[ruled.dishes[0].query]]
+        smart.intents, smart.dishes = [i for i in smart.intents if i != "recommend"], ruled.dishes
     if ruled.topic == "delivery" and smart.topic in ("", "price"):  # «а доставка сколько стоит?» это не цена блюда
         smart.topic, smart.topic_dish = "delivery", ""
-    if smart.topic in SIDE_TOPICS and ruled.dishes and not smart.dishes and not smart.has("discount"):  # блюда из того же сообщения не теряем
+    if smart.topic in SIDE_TOPICS and smart.topic != "discounts" and ruled.dishes and not smart.dishes and not smart.has("discount"):  # блюда из того же сообщения не теряем
         smart.dishes = ruled.dishes
         smart.add("order_dish")
     if smart.topic in ASK_TOPICS and smart.has("recommend") and not (smart.topic_dish or smart.dishes or smart.ask):
@@ -194,6 +224,8 @@ def merge(smart: Parsed, ruled: Parsed, ctx: Context) -> Parsed:
         smart.intents = [i for i in smart.intents if i != "question"]
     if smart.topic in ("menu", "restaurants") and not smart.dishes and ruled.dishes:
         smart.topic, smart.dishes = "menu", ruled.dishes  # «есть кальян?»: отвечаем про кальян, а не про меню вообще
+        if smart.topic_dish and len(smart.dishes) == 1:  # название берём в словах гостя: «суши», а не «роллы»
+            smart.dishes = [smart.dishes[0].model_copy(update={"query": smart.topic_dish})]
     if smart.topic == "delivery" and ruled.topic != "delivery" and ruled.time.kind:
         smart.topic = "min_time"  # «успеете за 15 минут?» это вопрос о времени, а не о цене доставки
     if ctx.pending == "choice" and not ruled.restaurants:  # ресторан из нашего же списка вариантов клиент не называл

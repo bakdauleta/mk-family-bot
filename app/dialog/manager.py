@@ -12,9 +12,9 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
 from ..delivery import Delivery
-from ..menu import ROLE_WORDS, Catalog, Item
+from ..menu import ALCOHOL, ROLE_WORDS, Catalog, Item
 from ..parser.rules import ORDINALS
-from ..parser.schema import AFSONA_ANY, Dish, Parsed, TimeRef
+from ..parser.schema import AFSONA_ANY, MAX_QTY, Dish, Parsed, TimeRef
 from ..recommend import NOT_BY_DEFAULT, Prefs, Proposal, Recommender, allowed, unwanted
 from ..schedule import Schedule, round_up
 from ..tagging import mentions
@@ -81,6 +81,8 @@ class _Turn:
         self.order_time: datetime | None = None
         self.needs_operator = False
         self.cart_changed = False
+        self._to_list = False  # на вопрос о блюде нашли только похожие: их ещё нужно показать
+        self._listed = False  # список с номерами уже показан в ответе на вопрос
         self._time_answered = False  # названное время в этом ходе уже проверено
         self.sections_before = [x.model_copy(deep=True) for x in st.sections]
 
@@ -141,6 +143,11 @@ class _Turn:
         st, p = self.st, self.p
         if p.has("injection"):
             self.say("injection")
+            if p.topic_dish and self._dish_items():
+                self._answer_dish("price")
+                return None if st.pending == "choice" else self.resume(soft=True)
+            if p.has("discount"):
+                self._combo_example()
             return self.resume(soft=True)
         if p.has("clear"):
             had = bool(st.carts or st.props or st.sections)
@@ -155,6 +162,7 @@ class _Turn:
                 return
         if p.has("discount"):
             self.say("discount")
+            self._combo_example()
             if not self._has_request() and p.topic in ("", "discounts"):
                 return self.resume(soft=True)
         if p.has("offtopic") and not self._has_request():
@@ -174,6 +182,9 @@ class _Turn:
                 return self.resume(soft=True)
         if p.topic == "booking" and not p.dishes:
             p.people, p.time = 0, TimeRef()  # «столик на вечер на шестерых»: это о брони, а не о доставке
+        if p.topic in ("price", "menu") and p.budget and not (p.topic_dish or p.dishes):  # «что у вас есть до 200 тенге?»: это подбор
+            p.topic, p.intents = "", [i for i in p.intents if i != "question"]
+            p.add("recommend")
         slots: bool | None = None
         if p.has("question") and p.topic:
             slots = self._merge_checkout()
@@ -181,7 +192,9 @@ class _Turn:
                 self._merge_prefs()
             if self._answer(p.topic):
                 if not self._asked_more():
-                    return self.resume(soft=True)
+                    if self._to_list and st.sections:
+                        return self.next()
+                    return None if self._listed else self.resume(soft=True)
             elif slots and not p.dishes:
                 return self.next()
 
@@ -470,6 +483,11 @@ class _Turn:
             st.pending = "afsona"
             return self.say("which_afsona")
         if not st.people:
+            if self._tiny_budget():
+                return self._ask_choice()
+            if st.allergy and st.exclude and not st.allergy_noted:  # сначала про безопасность, потом вопрос
+                st.allergy_noted = True
+                self.say("allergy_first", ex=", ".join(texts.EXCLUDE_NAMES[self.lang][e] for e in st.exclude))
             st.pending = "people"
             if st.budget and not st.budget_per_person:
                 return self.say("ask_people_budget", budget=money(st.budget))
@@ -494,6 +512,27 @@ class _Turn:
         st.props = [self._to_state(x) for x in found]
         st.cur = 0
         self._show_proposal()
+
+    def _tiny_budget(self) -> bool:
+        """«Что есть за 100 тенге?»: на такую сумму не поесть и одному, поэтому сразу честно показываем самое недорогое."""
+        st, budget = self.st, self.st.budget_total or self.st.budget
+        meal = self.d.rec.cheapest(Prefs(people=1, cuisines=list(st.cuisines), restaurants=[r for r in st.restaurants if r != AFSONA_ANY],
+                                         exclude=set(st.exclude), avoid=list(st.avoid)), self._desired_or_now())
+        if not budget or not meal or meal.total <= budget:
+            return False
+        ex = set(st.exclude)
+        pool = sorted((i for i in self.catalog.items.values() if allowed(i, ex) and not unwanted(i, st.avoid) and i.role != "sauce"
+                       and (not st.restaurants or i.restaurant in st.restaurants)), key=lambda i: (i.price, i.id))
+        names: dict[str, Item] = {}
+        for i in pool:
+            names.setdefault(norm(i.name), i)
+        cheap = list(names.values())
+        fit = [i for i in cheap if i.price <= budget]
+        ids = [i.id for i in (fit[:MAX_OPTIONS - 1] or cheap[:3])]
+        ids += [meal.lines[0][0]] if meal.lines[0][0] not in ids else []
+        st.sections = [Section(query=tr(self.lang, "tiny_some" if fit else "tiny_none", budget=money(budget)), qty=0, item_ids=ids)]
+        st.budget_ok = max(st.budget_ok, max(self.item(i).price for i in ids))  # о превышении уже сказали, второй раз не спрашиваем
+        return True
 
     def _desired_or_now(self) -> datetime:
         return datetime.fromisoformat(self.st.time_iso) if self.st.time_iso else self.now
@@ -685,9 +724,9 @@ class _Turn:
     def _put(cart: list[Line], item_id: str, qty: int) -> None:
         for x in cart:
             if x.item_id == item_id:
-                x.qty = min(x.qty + qty, 1000)
+                x.qty = min(x.qty + qty, MAX_QTY)
                 return
-        cart.append(Line(item_id=item_id, qty=min(qty, 1000)))
+        cart.append(Line(item_id=item_id, qty=min(qty, MAX_QTY)))
 
     def _snapshot(self) -> dict[str, list[Line]]:
         return {r: [x.model_copy() for x in v] for r, v in self.st.carts.items()}
@@ -764,6 +803,9 @@ class _Turn:
             common = set.intersection(*[x for x in places if x]) if any(places) else set()
             self._together = [r for r in self.catalog.restaurants if r in common]
         for dish in p.dishes:
+            if dish.cut:
+                self.needs_operator = st.warned_big = True
+                self.say("qty_max", max=MAX_QTY)
             line = self._resolve(dish, removed_from)
             if line:
                 added.append(line)
@@ -776,11 +818,16 @@ class _Turn:
                 st.warned_big = True
                 self.say("qty_big", qty=max(x.qty for x in added))
         shown = [self.item(i) for s in st.sections for i in s.item_ids]
+        if p.budget and len(p.dishes) == 1 and shown and min(i.price for i in shown) > p.budget:  # «стейк не дороже 1000»
+            self.say("over_all", budget=money(p.budget), price=money(min(i.price for i in shown)))
+            st.budget_ok = max(st.budget_ok, max(i.price for i in shown))
         if p.dishes and shown and st.exclude and not any(allowed(i, set(st.exclude)) for i in shown):
             names = texts.FOOD_NAMES[self.lang]
             self.say("excl_all", what=", ".join(names[e] for e in st.exclude))
             if st.allergy:
                 self._note_allergy()
+        elif p.dishes and shown and st.allergy and not st.allergy_noted:  # десерты показали, но безопасность не обещаем
+            self._note_allergy()
         if self._snapshot() != before:
             self.cart_changed = True
             st.time_checked = False
@@ -908,8 +955,8 @@ class _Turn:
             parts = [t for t in cat.query_tokens(dish.query) if cat.knows(t)]
             similar = []
             sub = cat.substitute(dish.query)
-            if sub and len(norm(dish.query).split()) == len(norm(sub[0]).split()):
-                parts = []  # «хот-дог»: предлагаем близкое по смыслу, а не «Латте hot»
+            if sub and (sub[0] in ALCOHOL or len(norm(dish.query).split()) == len(norm(sub[0]).split())):
+                parts = []  # «хот-дог»: предлагаем близкое по смыслу, а не «Латте hot»; «красное вино»: не торт «Красный бархат»
             for t in parts:
                 similar = [i for i, _ in cat.search(t, near or None)] or [i for i, _ in cat.search(t)]
                 if similar:
@@ -921,11 +968,19 @@ class _Turn:
                 head = tr(self.lang, "not_found_sub", q=sub[0])
                 st.sections.append(Section(query=head, qty=dish.qty, item_ids=sec.item_ids[:4]))
                 self._hidden = 0
+            elif sub and (real := [i for i in sub[1] if allowed(i, set(st.exclude))]):  # «стейк и вино»: про вино одной строкой, выбор остаётся за стейком
+                it = min(real, key=lambda i: (i.restaurant not in near, i.price))
+                self.say("not_found_instead", q=sub[0], item=it.label, price=money(it.price), rest=it.restaurant)
             else:
                 self.say("not_found", q=sub[0] if sub else shown_q)
+                if len(p.dishes) == 1 and not st.carts and not (p.people or p.budget):
+                    self._suggest_real()
             return None
 
         items = [i for i, _ in found]
+        if cat.extra_words(dish.query, items) or len({norm(i.name) for i in items}) == 1 and cat.other_kind(dish.query, items[0]):  # «том ям с лобстером»: честно говорим, что такого нет, и показываем настоящие
+            st.sections.append(self._section(tr(self.lang, "not_found_near", q=shown_q), dish.qty, items))
+            return None
         ours = [(r, x) for r, ls in st.carts.items() for x in ls if any(i.id == x.item_id for i in items)]
         if len(ours) == 1 and dish.qty and p.has("set_qty") and not p.add_to:  # «а можно два?»: два всего, а не ещё два
             if ours[0][1].qty != dish.qty:
@@ -938,7 +993,7 @@ class _Turn:
                 x.qty = dish.qty
                 self.say("changed", items=self.names([x]))
                 return None
-            x.qty = min(x.qty + (dish.qty or 1), 1000)
+            x.qty = min(x.qty + (dish.qty or 1), MAX_QTY)
             return Line(item_id=x.item_id, qty=dish.qty or 1)
         # одинаковые записи базы (например, лимонад смородина-яблоко) считаем одной
         uniq: dict[tuple, Item] = {}
@@ -966,6 +1021,8 @@ class _Turn:
         """До шести вариантов: подходящие под ограничения, из открытых ресторанов, без перекоса в один ресторан."""
         ex = set(self.st.exclude)
         ok = [i for i in items if allowed(i, ex)] or items
+        if self.p.budget and len(self.p.dishes) == 1:  # «бургер до 2500»: сначала то, что по карману
+            ok = [i for i in ok if i.price <= self.p.budget] or ok
         adult = [i for i in ok if i.role != "kids"]
         ok = adult if len(adult) >= 2 and "kids" not in self.st.want else ok
         self._hidden = max(0, len(ok) - MAX_OPTIONS)
@@ -1399,7 +1456,7 @@ class _Turn:
         for s in st.sections:
             head = s.query
             if head and not head.endswith((".", ":")):
-                head = tr(self.lang, "choose_which", q=head)
+                head = tr(self.lang, "choose_which" if len(s.item_ids) > 1 else "choose_one", q=head)
             if head:
                 rows.append(("\n" if rows else "") + head)
             elif rows:
@@ -1539,8 +1596,10 @@ class _Turn:
             self.say("min_time", mins=sch.min_minutes, when=when(self.lang, round_up(soon), self.now))
         elif topic == "payment":
             self.say("payment_info")
-        elif topic in ("halal", "booking"):
+        elif topic in ("halal", "booking", "rating", "no_data"):
             self.say(topic)
+            if topic == "rating" and p.topic_dish and not p.dishes and self._dish_items():  # «где самый вкусный плов?»: показываем все пловы
+                self._answer_dish("price")
         elif topic == "restaurants" and p.cuisines and (fit := self.d.rec.match_restaurants(Prefs(cuisines=p.cuisines), self.now)):
             self.say("rest_fit")
             self.out.append("\n".join(tr(self.lang, "rest_line", rest=r, cuisine=self.cuisine(r)) for r, _ in fit))
@@ -1562,7 +1621,11 @@ class _Turn:
         elif topic == "who_are_you":
             self.say("who")
         elif topic == "discounts":
-            self.say("discount")
+            if not p.has("discount"):
+                self.say("discount")
+                self._combo_example()
+            if p.topic_dish and not p.dishes and self._dish_items():
+                self._answer_dish("price")
         elif topic == "order_status":
             if st.last_code and self.order_status:
                 self.say("status", code=st.last_code, status=texts.STATUS[self.lang].get(self.order_status, self.order_status))
@@ -1576,6 +1639,26 @@ class _Turn:
         else:
             return False
         return True
+
+    def _suggest_real(self) -> None:
+        """«Хочу фугу»: такого нет и похожего нет, поэтому называем настоящее блюдо с ценой из меню."""
+        ex, st = set(self.st.exclude), self.st
+        for query in ("плов чайханский", "донер из курицы", "чикен рамен", "пицца маргарита"):
+            real = [i for i, _ in self.catalog.search(query) if allowed(i, ex) and not unwanted(i, st.avoid)]
+            it = next((i for i in real if self.d.schedule.is_open(i.restaurant, self.now)), None)
+            if it:
+                self.out[-1] += " " + tr(self.lang, "real_example", item=it.label, price=money(it.price), rest=it.restaurant)
+                st.last_items = [it.id]  # «беру» добавит именно его
+                return
+
+    def _combo_example(self) -> None:
+        """Скидку дать не можем, зато в меню есть настоящее комбо со сниженной ценой: называем самое выгодное из открытых."""
+        ex = set(self.st.exclude)
+        combos = [i for i in self.catalog.items.values() if i.old_price and i.old_price > i.price and i.role == "combo" and allowed(i, ex)
+                  and self.d.schedule.is_open(i.restaurant, self.now)]
+        if combos:
+            it = min(combos, key=lambda i: (i.price / i.old_price, i.id))
+            self.out[-1] += " " + tr(self.lang, "combo_example", item=it.title, price=money(it.price), old=money(it.old_price), rest=it.restaurant)
 
     def _answer_ask(self, items: list[Item]) -> bool:
         """«Там есть орехи?»: показываем, что написано в меню, а чего не знаем, передаём оператору."""
@@ -1608,8 +1691,10 @@ class _Turn:
     def _answer_dish(self, topic: str) -> bool:
         p, st = self.p, self.st
         items = self._dish_items()
-        if p.topic_dish and not items:
-            self.say("not_found", q=p.topic_dish)
+        if p.topic_dish and not items:  # «плов с креветками есть?»: говорим «нет» и показываем настоящие пловы
+            self._offered, self._together = [], []
+            self._resolve(Dish(query=p.topic_dish))
+            self._to_list = True
             return True
         if not items:
             self.say("which_dish")
@@ -1620,7 +1705,7 @@ class _Turn:
                     for n, i in enumerate(sec.item_ids, 1)]
             self.out.append("\n".join(rows))
             if not st.carts and not st.props and not p.dishes:
-                st.sections, st.pending = [sec], "choice"
+                st.sections, st.pending, self._listed = [sec], "choice", True
                 self.say("price_ask")
             return True
         if topic == "composition" and p.ask:

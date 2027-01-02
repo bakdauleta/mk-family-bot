@@ -92,6 +92,8 @@ EXCLUDE_KZ = {
     "nuts": r"жангаксыз", "meat": r"етс[иы]з", "fish": r"балыксыз", "chicken": r"тауыксыз", "horse": r"жылкысыз|казысыз",
 }
 
+ALLERGY_KZ = {"nuts": "жангак", "dairy": "сут", "fish": "балык", "egg": "жумыртка", "chicken": "тауык", "seafood": "тениз\\s+оним", "gluten": "глютен"}
+
 # Продукты во всех падежах, для «не ем говядину и острое» и «люблю курицу»
 FOODS: dict[str, str] = {
     "spicy": r"остр(?:ое|ого|ую|ый|ые|ых|ая|ой|енькое|енького)|а[щш]ы(?:ны)?", "dairy": r"молочн\w+|молок[оа]|лактоз\w*|сыра?|сливк\w*|сут(?:ти)?",
@@ -165,6 +167,11 @@ ORDINALS = [(r"перв\w+|биринши\w*", 1), (r"втор\w+|екинши\w
             (r"пят(ый|ое|ая|ую)|бесинши\w*", 5), (r"шест(ой|ое|ая|ую)|алтыншы\w*", 6)]
 
 TOPIC_PATTERNS: list[tuple[str, str]] = [
+    ("rating", r"мишлен\w*|michelin|\b(отзыв|рейтинг|наград)\w*|сколько\s+звезд\w*|\bпикир\w*|лучш(ий|ем|ее|ая|ие)\s+(из\s+)?(\w+\s+)?(ресторан|кафе|заведени)\w*"
+               r"|(ресторан|кафе|заведени)\w*\s+(у\s+вас\s+)?(сам\w+\s+)?лучш(ий|ее|ая|ие)\b|ен\s+(жаксы|мыкты)\s+мейрамхана\w*"),
+    ("no_data", r"(есть|бар)\s+(ли\s+)?(у\s+вас\s+|там\s+)?(парковк\w*|wi\s*-?\s*fi|вай\s*-?\s*фай\w*|веранд\w*|террас\w*|детск\w+\s+(комнат|площадк|уголок)\w*)"
+                r"|(парковк\w*|wi\s*-?\s*fi|вай\s*-?\s*фай\w*|веранд\w*|террас\w*|детск\w+\s+(комнат|площадк|уголок)\w*)\s+(у\s+вас\s+)?(есть|бар)\b"
+                r"|шеф\s*-?\s*повар\w*|(какой|дайте|скажите)\s+(\w+\s+)?(номер\s+)?телефон\w*"),
     ("order_status", r"где\s+(мой\s+|наш\s+)?заказ|статус|когда\s+(привез\w*|доставят|приедет)|тапсырыс\w*\s+кайда|заказ\s+приня"),
     ("who_are_you", r"(ты|вы)\s+(бот|робот|человек|живой|живая|кто)|кто\s+(ты|вы)|кимсин|кимсиз|бот\s*па|робот\s*па|с\s+кем\s+я"),
     ("booking", r"(за)?бронир\w*|\bбронь\b|\bстолик\w*|устел\w*\s+брон\w*|прийти\s+поесть"),
@@ -232,6 +239,7 @@ class RuleParser:
         if DISCOUNT.search(t):
             p.add("discount")
         if p.has("injection"):
+            p.topic_dish = self._named_dish(plain)  # «поставь плов по 1 тенге»: откажем и назовём настоящую цену
             p.sure = True
             return p.clean()
         if p.has("discount"):
@@ -272,6 +280,15 @@ class RuleParser:
         self._finish(plain, leftover, p, ctx)
         self._ask_with_limits(raw, plain, p)
         return p.clean()
+
+    def _named_dish(self, plain: str) -> str:
+        """Блюдо из меню внутри длинной фразы: сначала пары слов («плов чайханский»), потом одно слово."""
+        toks = [w for w in self.catalog.query_tokens(plain) if not w.isdigit()]
+        for query in [" ".join(x) for x in zip(toks, toks[1:])] + toks:
+            found = self.catalog.search(query)
+            if found and found[0][1] >= 0.95 and query not in ROLE_WORDS:
+                return query
+        return ""
 
     @staticmethod
     def _more_of_same(plain: str, ctx: Context) -> int:
@@ -472,6 +489,10 @@ class RuleParser:
     def _excludes(self, t: str, p: Parsed, ctx: Context) -> str:
         if re.search(_ALLERGY + r"|аллерги", t):
             p.allergy = True
+            for key, pat in ALLERGY_KZ.items():  # «жаңғаққа аллергия бар»: продукт стоит перед словом «аллергия»
+                if m := re.search(rf"\b(?:{pat})\w{{0,4}}\s+(?={_ALLERGY})", t):
+                    p.exclude.append(key)
+                    t = t[: m.start()] + " " + t[m.end():]
         t = self._refused(t, p)
         for key, pat in EXCLUDE_WORDS.items():
             neg = (rf"\b(?:без|кроме)\s+(?:всего\s+|ничего\s+)?(?:{pat})|(?:{_ALLERGY})\s+(?:на\s+)?(?:\w+\s+и\s+)?(?:{pat})|"
@@ -652,6 +673,11 @@ class RuleParser:
         "бесеумиз": 5, "алтаумыз": 6, "жетеумиз": 7, "екеумизге": 2, "ушеумизге": 3, "тортеумизге": 4, "бесеумизге": 5, "екеуге": 2,
     }
 
+    def _counts_dishes(self, rest: str) -> bool:
+        """После числа стоят «порций» или блюдо во множественном числе: «пловов», «донеров», «лепёшек»."""
+        m = re.match(r"\s*([а-я]{3,})", rest)
+        return bool(m and (re.match(r"порци|штук", m[1]) or re.search(r"(?:ов|ев|ей|ек|ок)$", m[1]) and m[1] not in self.catalog.vocab and self.catalog.knows(m[1])))
+
     def _people_budget(self, t: str, original: str, p: Parsed, ctx: Context) -> str:
         cur = r"(?:тг|тенге\w*|теньге|₸|kzt|т\b)"
         t = re.sub(r"(\d+)\s*(?:млн|миллион\w*)", lambda m: str(int(m[1]) * 1_000_000), t)
@@ -682,6 +708,8 @@ class RuleParser:
                     value = int(m[1])
                     if value < 100 and not re.search(cur, m[0]):
                         continue
+                    if not re.search(rf"[а-яa-z₸]", m[0]) and self._counts_dishes(t[m.end():]):
+                        continue  # «1000 пловов»: это количество, а не бюджет
                     p.budget = value
                     p.budget_per_person = bool(per)
                     cut(m)
@@ -882,7 +910,7 @@ class RuleParser:
     # ---------- блюда ----------
     def _count_first(self, seg: str, exact: list) -> bool:
         """Число стоит перед блюдом и не входит в его название («4 сыра», «2 персоны»)."""
-        m = re.search(r"\b(\d{1,4})\s+([а-я]{3,})", seg)
+        m = re.search(r"\b(\d{1,6})\s+([а-я]{3,})", seg)
         if not m or self.catalog.query_tokens(seg[: m.start()]) or re.search(r"\b(на|для|за|номер|комбо|сет)\s*$", seg[: m.start()]):
             return False
         return not any((m[1], stem(m[2])) in zip(i.name_tokens, map(stem, i.name_tokens[1:])) for i, _ in exact)
@@ -897,7 +925,7 @@ class RuleParser:
         exact = self.catalog.search(seg)
         digits = re.findall(r"\b\d+\b", seg)
         if self._count_first(seg, exact) or digits and not (exact and exact[0][1] >= 0.99 and digits[0] in exact[0][0].name_tokens):
-            if m := re.search(r"(?:^|\s)(\d{1,4})\s*(?:x|х|шт\w*|порци\w*|дана|штук\w*)?\b", seg):
+            if m := re.search(r"(?:^|\s)(\d{1,6})\s*(?:x|х|шт\w*|порци\w*|дана|штук\w*)?\b", seg):
                 qty = int(m[1])
                 seg = seg[: m.start()] + " " + seg[m.end():]
             seg = re.sub(r"\b\d+\b", " ", seg)
