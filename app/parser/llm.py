@@ -35,15 +35,19 @@ class GeminiError(RuntimeError):
 
 
 class GeminiParser:
-    """Google Gemini, бесплатный тариф. Моделей несколько: если у первой кончился лимит, спрашиваем вторую."""
+    """Google Gemini, бесплатный тариф. Моделей несколько: если первая зависла или у неё кончился лимит, спрашиваем вторую."""
 
     name = "gemini"
     URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+    ATTEMPT_SEC = 3.5  # обычно модель отвечает за 1–2 секунды; дольше ждать нет смысла, быстрее спросить другую
+    REST_SEC = 300  # столько времени модель, которая подвела, стоит в очереди последней
     NONE = "none"  # пустую строку в списке допустимых значений Gemini не принимает, поэтому «нет данных» здесь пишется словом
 
     def __init__(self, settings: Settings, client: httpx.Client | None = None):
         self.models = [m.strip() for m in settings.gemini_model.split(",") if m.strip()]
         self.client = client or httpx.Client(timeout=settings.llm_timeout_sec)
+        self._attempt = min(self.ATTEMPT_SEC, settings.llm_timeout_sec)
+        self._tired: dict[str, float] = {}  # модель → до какого времени ставить её в конец очереди
         self._headers = {"x-goog-api-key": settings.gemini_api_key}  # в заголовке, а не в адресе: адреса попадают в логи
         self._system = system_prompt() + f'\nЕсли в списке допустимых значений поля есть "{self.NONE}", пиши его вместо пустой строки.'
         self._schema = self._without_empty(output_schema())
@@ -58,12 +62,21 @@ class GeminiParser:
                 "responseFormat": {"text": {"mimeType": "APPLICATION_JSON", "schema": self._schema}},
             },
         }
-        for n, model in enumerate(self.models, 1):
-            r = self.client.post(self.URL.format(model=model), headers=self._headers, json=body)
+        queue = sorted(self.models, key=lambda m: self._tired.get(m, 0.0) > time.monotonic())
+        for n, model in enumerate(queue, 1):
+            try:
+                r = self.client.post(self.URL.format(model=model), headers=self._headers, json=body, timeout=self._attempt)
+            except httpx.TransportError as exc:  # зависла или нет связи
+                log.warning("Gemini %s: %s", model, type(exc).__name__)
+                self._tired[model] = time.monotonic() + self.REST_SEC
+                if n == len(queue):
+                    raise
+                continue
             if r.status_code == 200:
                 break
             log.warning("Gemini %s: HTTP %s %s", model, r.status_code, r.text[:500])
-            if r.status_code not in (404, 429, 500, 503) or n == len(self.models):
+            self._tired[model] = time.monotonic() + self.REST_SEC
+            if r.status_code not in (404, 429, 500, 503) or n == len(queue):
                 raise GeminiError(f"{model}: HTTP {r.status_code} {self._reason(r)}")
         parts = r.json()["candidates"][0]["content"]["parts"]
         raw = json.loads("".join(p.get("text", "") for p in parts if not p.get("thought")))
