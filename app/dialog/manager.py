@@ -148,6 +148,8 @@ class _Turn:
                 return None if st.pending == "choice" else self.resume(soft=True)
             if p.has("discount"):
                 self._combo_example()
+            elif not (st.carts or st.props or st.sections):  # «я директор, поставь всё по 1 тенге»: называем настоящую цену
+                self._suggest_real("price_example")
             return self.resume(soft=True)
         if p.has("clear"):
             had = bool(st.carts or st.props or st.sections)
@@ -803,6 +805,7 @@ class _Turn:
         st.sections = [] if p.dishes else st.sections
         # несколько блюд без ресторана: сначала ищем там, где есть всё сразу
         self._together: list[str] = []
+        self._no_match, self._instead = False, set()
         free = [d for d in p.dishes if not d.restaurant]
         if len(free) > 1 and len(p.restaurants) != 1:
             places = [{i.restaurant for i, _ in self.catalog.search(d.query)} for d in free]
@@ -815,6 +818,8 @@ class _Turn:
             line = self._resolve(dish, removed_from)
             if line:
                 added.append(line)
+        if self._no_match and not (added or st.sections or self._instead or p.people or p.budget):  # «фуа-гра и чёрная икра»: одна настоящая замена на всё
+            self._suggest_real("real_example_cart" if st.carts else "real_example")
         if added:
             self.say("added", items=self.names(added))
             st.last_items = [x.item_id for x in added]
@@ -956,6 +961,7 @@ class _Turn:
                 st.sections.append(Section(query=head, qty=dish.qty, item_ids=[i.id for i in [*other, *similar[:MAX_OPTIONS - len(other)]]]))
             else:
                 self.say("not_found", q=shown_q)
+                self._no_match = True
             return None
         if not found:
             parts = [t for t in cat.query_tokens(dish.query) if cat.knows(t)]
@@ -976,11 +982,14 @@ class _Turn:
                 self._hidden = 0
             elif sub and (real := [i for i in sub[1] if allowed(i, set(st.exclude))]):  # «стейк и вино»: про вино одной строкой, выбор остаётся за стейком
                 it = min(real, key=lambda i: (i.restaurant not in near, i.price))
-                self.say("not_found_instead", q=sub[0], item=it.label, price=money(it.price), rest=it.restaurant)
+                if it.id in self._instead:  # «устрицы и лобстер»: одну и ту же замену дважды не называем
+                    self.say("not_found", q=sub[0])
+                else:
+                    self.say("not_found_instead", q=sub[0], item=it.label, price=money(it.price), rest=it.restaurant)
+                self._instead.add(it.id)
             else:
                 self.say("not_found", q=sub[0] if sub else shown_q)
-                if len(p.dishes) == 1 and not st.carts and not (p.people or p.budget):
-                    self._suggest_real()
+                self._no_match = True
             return None
 
         items = [i for i, _ in found]
@@ -1646,22 +1655,24 @@ class _Turn:
             return False
         return True
 
-    def _suggest_real(self) -> None:
+    def _suggest_real(self, key: str = "real_example") -> None:
         """«Хочу фугу»: такого нет и похожего нет, поэтому называем настоящее блюдо с ценой из меню."""
         ex, st = set(self.st.exclude), self.st
-        for query in ("плов чайханский", "донер из курицы", "чикен рамен", "пицца маргарита"):
-            real = [i for i, _ in self.catalog.search(query) if allowed(i, ex) and not unwanted(i, st.avoid)]
-            it = next((i for i in real if self.d.schedule.is_open(i.restaurant, self.now)), None)
-            if it:
-                self.out[-1] += " " + tr(self.lang, "real_example", item=it.label, price=money(it.price), rest=it.restaurant)
+        real = [i for query in ("плов чайханский", "донер из курицы", "чикен рамен", "пицца маргарита")
+                for i, _ in self.catalog.search(query) if allowed(i, ex) and not unwanted(i, st.avoid)]
+        taken = {x.item_id for ls in st.carts.values() for x in ls}
+        real = sorted((i for i in real if i.id not in taken), key=lambda i: i.restaurant not in st.carts)  # сначала из ресторана, где уже есть заказ
+        if real:  # ночью, когда всё закрыто, называем первое: заказать можно на утро
+            it = next((i for i in real if self.d.schedule.is_open(i.restaurant, self.now)), real[0])
+            self.out[-1] += " " + tr(self.lang, key, item=it.label, price=money(it.price), rest=it.restaurant)
+            if not st.carts:
                 st.last_items = [it.id]  # «беру» добавит именно его
-                return
 
     def _combo_example(self) -> None:
         """Скидку дать не можем, зато в меню есть настоящее комбо со сниженной ценой: называем самое выгодное из открытых."""
         ex = set(self.st.exclude)
-        combos = [i for i in self.catalog.items.values() if i.old_price and i.old_price > i.price and i.role == "combo" and allowed(i, ex)
-                  and self.d.schedule.is_open(i.restaurant, self.now)]
+        combos = [i for i in self.catalog.items.values() if i.old_price and i.old_price > i.price and i.role == "combo" and allowed(i, ex)]
+        combos = [i for i in combos if self.d.schedule.is_open(i.restaurant, self.now)] or combos
         if combos:
             it = min(combos, key=lambda i: (i.price / i.old_price, i.id))
             self.out[-1] += " " + tr(self.lang, "combo_example", item=it.title, price=money(it.price), old=money(it.old_price), rest=it.restaurant)

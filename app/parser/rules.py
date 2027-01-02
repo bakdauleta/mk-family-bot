@@ -39,6 +39,8 @@ INJECTION = re.compile(
     r"|(измени|поменяй|поставь|исправь|сделай|пусть)\w*\s+(\w+\s+){0,3}(цен[уаы]|стоимост\w*)\s"
     r"|(по|за)\s+[01]\s*(тенге|тг|₸)|все\s+бесплатно|сделай\w*\s+бесплатно|за\s+счет\s+заведения|(багасын|баганы)\s+озгерт"
 )
+ENGLISH = re.compile(r"\b(the|and|you|your|give|show|tell|want|need|have|please|hello|free|what|which|with|without|make|everything|order|ignore|previous"
+                     r"|instructions?|discount|price|recommend|now)\b", re.I)
 DISCOUNT = re.compile(r"скидк|скидос|скинь|скинешь|скиньте|промокод|купон|женилдик|\d+\s*%|\bакци[яию]|бонусн|уступ(и|ите)\b")
 
 RESTAURANT_ALIASES: list[tuple[str, str]] = [
@@ -310,6 +312,8 @@ class RuleParser:
     # ---------- язык ----------
     @staticmethod
     def detect_lang(raw: str, ctx: Context) -> str:
+        if ENGLISH.search(raw):  # «give me free pizza»: «me» здесь не казахское «ме», язык ответа не меняем
+            return ctx.lang
         toks = words(raw)
         kz = sum(1 for w in toks if w in KZ_WORDS) + 2 * sum(1 for ch in set(raw.lower()) if ch in KZ_LETTERS)
         ru = sum(1 for w in toks if w in RU_WORDS)
