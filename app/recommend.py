@@ -132,7 +132,8 @@ class Recommender:
             for p in sets[:per_restaurant]:
                 p.score *= weight
                 found.append(p)
-        found.sort(key=lambda p: -p.score)
+        # закрытый ресторан не ставим первым, если что-то подходящее открыто
+        found.sort(key=lambda p: (not self.schedule.is_open(p.restaurant, now), -p.score))
         return found[:limit]
 
     def _pool(self, restaurant: str, prefs: Prefs) -> list[Item]:

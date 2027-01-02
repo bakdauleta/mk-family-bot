@@ -916,3 +916,28 @@ def test_second_drink_rather_than_over_budget(service):
     cart = [(items["Ташкентский на двоих"].id, 1), (items["Мангал на двоих"].id, 1)]
     got = rec.upsell("Afsona Family", cart, set(), set(), 4, 2020)
     assert got and got[2], got and (got[0].name, got[0].price)
+
+
+def test_open_restaurant_goes_first(chat):
+    """Жюри: закрытый ресторан не предлагается. В 09:30 Taksim закрыт, а NAN с турецкой кухней открыт."""
+    chat.at("2026-12-28 09:30")
+    text = chat("Хотим вчетвером турецкого, до 15000")
+    assert "подойдёт *NAN Cakes&Bakes*" in text and "Сейчас *" not in text, text
+    assert "*Taksim Fast Food* (турецкий фастфуд, сейчас закрыт)" in text, text
+
+
+@pytest.mark.parametrize("at,extra", [("2026-12-28 14:00", ""), ("2026-12-28 09:30", ", доставка к 19:00"), ("2026-12-28 00:20", ", на пятницу")])
+def test_hours_are_checked_for_the_asked_time(chat, at, extra):
+    chat.at(at)
+    assert "подойдёт *Taksim Fast Food*" in chat("Хотим вчетвером турецкого, до 15000" + extra), chat.last.text
+
+
+@pytest.mark.parametrize("hour", range(24))
+def test_closed_is_never_first_while_open_fits(service, hour):
+    from app.recommend import Prefs
+
+    at = datetime(2026, 12, 28, hour, 20)
+    for cuisines in ([], ["turkish"], ["uzbek"], ["european"], ["kazakh"], ["asian"]):
+        got = service.recommender.propose(Prefs(people=3, budget=15000, cuisines=cuisines), at, limit=8)
+        opened = [service.schedule.is_open(p.restaurant, at) for p in got]
+        assert opened == sorted(opened, reverse=True), (hour, cuisines, [p.restaurant for p in got])

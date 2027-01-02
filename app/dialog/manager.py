@@ -551,6 +551,8 @@ class _Turn:
         return True
 
     def _desired_or_now(self) -> datetime:
+        if self.st.day_hint and not self.st.time_iso:  # «в пятницу» без часа: сейчас закрыт или открыт, неважно
+            return (self.now + timedelta(days=self.st.day_hint)).replace(hour=13, minute=0)
         return datetime.fromisoformat(self.st.time_iso) if self.st.time_iso else self.now
 
     @staticmethod
@@ -613,7 +615,8 @@ class _Turn:
             self.say("prop_closed", rest=pr.restaurant, when=self._soonest(pr.restaurant))
         if len(st.props) > 1:
             alt = st.props[1 - st.cur]
-            self.say("prop_alt", rest=alt.restaurant, cuisine=self.cuisine(alt.restaurant), total=money(alt.total))
+            shut = not st.time_iso and not st.day_hint and not self.d.schedule.is_open(alt.restaurant, self.now)
+            self.say("prop_alt", rest=alt.restaurant, cuisine=self.cuisine(alt.restaurant) + (tr(self.lang, "closed_now") if shut else ""), total=money(alt.total))
             if st.cur == 1:
                 self.out[-1] = self.out[-1].replace("Второй вариант", "Первый вариант").replace("«второй»", "«первый»") \
                     .replace("Екінші нұсқа", "Бірінші нұсқа").replace("«екінші»", "«бірінші»")
