@@ -110,3 +110,24 @@ def test_ai_answer_keeps_dishes_and_delivery():
     smart = Parsed(lang="ru", intents=["question"], topic="price", topic_dish="доставка")
     p = merge(smart, ruled, Context())
     assert p.topic == "delivery" and p.dishes[0].query == "плов чайханский" and p.has("order_dish") and p.only
+
+
+# ==================== ошибки, которые нашли при сравнении двух версий ====================
+def test_espresso_is_not_replaced_silently(chat):
+    text = chat("хочу эспрессо")
+    assert "нет" in text and "плов" not in text.lower() and not chat.last.cart
+    chat("эспрессо тоник")
+    assert chat.cart == {"Traveler's Coffee": {"Эспрессо тоник": 1}}
+
+
+def test_slang_is_not_a_dish(chat):
+    chat("бро го 3 донера из курицы, заберу сам")
+    assert chat.cart == {"Taksim Fast Food": {"Донер из курицы": 3}}
+
+
+@pytest.mark.parametrize("phrase,people", [
+    ("семья 4 человека, двое детей, до 20000", 4), ("нас 4, из них двое детей, до 20000", 4), ("нас четверо, включая 2 детей", 4),
+    ("2 взрослых и 2 детей, до 20000", 4), ("семья: 2 взрослых и 3 детей", 5), ("нас 4 и 2 детей", 6), ("семья 4 человека плюс 2 детей", 6),
+])
+def test_children_are_counted_once(service, phrase, people):
+    assert service.parser.rules.parse(phrase, Context()).people == people

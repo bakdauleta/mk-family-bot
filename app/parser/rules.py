@@ -868,7 +868,10 @@ class RuleParser:
                     p.people = int(m[1])
                     cut(m)
         if kids and p.people:
-            p.people += int(kids[1])
+            inside = re.search(r"\b(из\s+них|из\s+нас|в\s+том\s+числе|включая|среди\s+них|ишинде)\b", original) or (
+                re.search(r"\bсемь\w*\b", original) and not re.search(r"взросл|\bплюс\b|\+|\bи\s+(?:еще\s+)?\w+\s+(?:дет|ребен)", original))
+            if not inside:  # «семья 4 человека, двое детей»: дети уже посчитаны
+                p.people += int(kids[1])
             t = re.sub(r"(\d+)\s*(?:дет\w*|ребен\w*|ребят\w*|бала\w*)", " ", t)
         # в ответ на вопрос о людях число не может быть бюджетом
         if ctx.pending == "people" and not p.people and 0 < p.budget <= 300 and "budget" not in t:
